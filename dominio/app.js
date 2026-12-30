@@ -1218,15 +1218,15 @@
       return 'Com ' + n + ' jogadores: ' + a.map(function (v, i) { return ord[i] + (i ? ' até ' + v : ' conquista até ' + v + ' territórios'); }).join(', ') + (rest > 0 ? ' e ' + (rest === 1 ? 'o último não tem limite' : 'os outros não têm limite') : '') + '.';
     }).join(' ') + ' Da rodada 3 em diante, ninguém tem limite.');
     var kc = c.pool.filter(function (p) { return p.t === 'kill' && p.leave; })[0];
-    li.push('<b>Objetivos mais curtos,</b> pra caber no tempo.' + (kc ? ' O de eliminar vira derrubar: basta conquistar um território do alvo deixando ele com ' + (typeof kc.leave === 'object'
+    li.push('<b>Baralho de objetivos próprio,</b> com a meta de cada carta ajustada ao número de jogadores.' + (kc ? ' O de eliminar vira derrubar: basta conquistar um território do alvo deixando ele com ' + (typeof kc.leave === 'object'
         ? kc.leave[4] + ' territórios ou menos' + (function () { var ex = [3, 2].filter(function (n) { return kc.leave[n] && kc.leave[n] !== kc.leave[4]; }).map(function (n) { return kc.leave[n] + ' na mesa de ' + n; }); return ex.length ? ' (' + list(ex) + ')' : ''; })()
-        : kc.leave + ' territórios ou menos') + '.' + (kc.down ? ' Se outro jogador derrubar o seu alvo antes, você recebe o próximo da fila.' : '') : ''));
+        : kc.leave + ' territórios ou menos') + '.' + (kc.down ? ' O golpe final tem que ser seu. Se outro jogador derrubar o seu alvo antes, você recebe o próximo da fila.' : '') : ''));
     return '<p><b>O que muda na Rápida:</b></p>' + li.map(function (x) { return '<p class="li">' + x + '</p>'; }).join('');
   }
   function rulesSheet() {
     var cd = function (x) { return '<span class="cd s-' + x + '">' + SYM[x] + '</span>'; };
     var h = '<h2>Como joga</h2><div class="rules">' +
-      '<p><b>Objetivo.</b> Cada um recebe um objetivo secreto. Quem cumprir o seu primeiro vence na hora. Ficar sozinho no mapa também vale.</p>' +
+      '<p><b>Objetivo.</b> Cada um recebe um objetivo secreto. Quem cumprir o seu primeiro vence na hora' + (E.MODES.rapida.winFrom > 1 ? ' (na Rápida, só a partir da rodada ' + E.MODES.rapida.winFrom + ')' : '') + '. Ficar sozinho no mapa também vale.</p>' +
       '<p><b>Sua vez tem 3 partes,</b> nessa ordem: reforço, ataque e remanejamento.</p>' +
       '<div class="fig steps"><span>1. Reforço</span><i>→</i><span>2. Ataque</span><i>→</i><span>3. Remanejar</span></div>' +
 

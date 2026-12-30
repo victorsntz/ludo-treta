@@ -2,7 +2,7 @@
    Jogo de conquista de território no molde clássico do gênero: reforço, ataque no dado,
    remanejamento, cartas que viram tropas e objetivo secreto. O tabuleiro é o mapa-múndi real,
    dividido em 46 territórios feitos de países de verdade.
-   Dois modos: Rápida (teto de rodadas e objetivos mais curtos) e Clássica (sem teto). */
+   Dois modos: Rápida (teto de rodadas e baralho de objetivos próprio) e Clássica (sem teto). */
 (function (root) {
   'use strict';
 
@@ -54,12 +54,13 @@
      open: teto de conquistas na rodada 2 (a primeira com ataque), por número de jogadores e por ordem de jogada: { 4: [2, 3, 4] } = com 4 jogadores,
            o primeiro conquista até 2 territórios, o segundo até 3, o terceiro até 4. Quem não aparece na lista não tem teto; sem o campo, ninguém tem
      carta { t: 'kill', leave: { 3: 4, 4: 3 }, down: true }: derrubar em vez de eliminar. Cumpre quem conquista um território do alvo e deixa ele com
-           leave territórios ou menos. Com down, se outro jogador derrubar o alvo antes, o alvo passa a ser o próximo da cadeia que ainda está de pé */
+           leave territórios ou menos. Com down, se outro jogador derrubar o alvo antes, o alvo passa a ser o próximo da cadeia que estava de pé antes do golpe */
   var MODES = {
     rapida: {
       n: 'Rápida', hint: 'Teto de 11 rodadas com 4 jogadores, 14 com 3 e 20 com 2. Costuma durar perto de 1 hora, no máximo 2.',
       cap: { 2: 20, 3: 14, 4: 11 }, atk: 3, def: 3, div: 2, min: 3, start: 1, adv: 0,
       trade: [4, 6, 8, 10, 12, 15], tradeStep: 5,
+      // goal fica de reserva: toda carta do baralho abaixo traz a própria meta (n). Só valeria pra uma carta nova sem n
       goal: { count: { 2: 30, 3: 22, 4: 18 }, strong: { 2: 15, 3: 11, 4: 9 }, spread: { 2: 22, 3: 17, 4: 14 }, regn: { 2: 24, 3: 18, 4: 15 } },
       capBonus: 1, terrCards: true,
       winFrom: 4,   // ninguém vence por objetivo antes desta rodada
@@ -158,10 +159,12 @@
   /* ---------- objetivos secretos ---------- */
   /* Alvo em cadeia: se outro jogador tirar o seu alvo do jogo antes de você, o alvo passa a ser o próximo da lista.
      Carta de eliminar: o próximo é quem ainda está no mapa. Carta de derrubar com down: o próximo é quem ainda está de pé,
-     ou seja, tem mais de o.leave territórios (any = true aceita qualquer um que ainda esteja no mapa). */
-  function nextTarget(s, k, o, any) {
+     ou seja, tem mais de o.leave territórios (any = true aceita qualquer um que ainda esteja no mapa).
+     hit = quem acabou de dar o golpe. O território que ele ganhou no golpe não conta: vale quem estava de pé antes do golpe,
+     que é o nome que a carta mostrava. Sem isso, quem dava o golpe com exatamente o.leave territórios virava o alvo no lugar do prometido. */
+  function nextTarget(s, k, o, any, hit) {
     var low = o.down && !any ? o.leave : 0;
-    return o.chain.filter(function (y) { return y !== k && y !== o.k && count(s, y) > low; })[0];
+    return o.chain.filter(function (y) { return y !== k && y !== o.k && count(s, y) - (low && y === hit ? 1 : 0) > low; })[0];
   }
   function objText(s, o, k) {
     if (!o) return '';
@@ -176,7 +179,7 @@
       if (o.leave) {   // derrubar: o texto diz o que conta, que o golpe final é do dono da carta e pra quem o alvo passa
         var hit = o.down ? 'derrubar ' : 'eliminar ';
         return (o.moved ? 'Seu alvo antigo foi ' + (o.down ? 'derrubado' : 'eliminado') + ' por outro jogador. Agora derrube ' : 'Derrube ') + who +
-          ': conquiste um território dele deixando ele com ' + nTerr(o.leave) + ' ou menos. O golpe final tem que ser seu.' +
+          ': conquiste um território de ' + who + ' e deixe ' + who + ' com ' + nTerr(o.leave) + ' ou menos. O golpe final tem que ser seu.' +
           (nx !== undefined ? ' Se outro jogador ' + hit + who + ' antes, seu alvo passa a ser ' + nm(s, nx) + '.' : '');
       }
       return (o.moved ? 'Seu alvo antigo caiu pela mão de outro. Agora: elimine ' : 'Elimine ') + who + ' do mapa, com as suas tropas.' +
@@ -204,8 +207,8 @@
       var who = nm(s, o.k), tc = count(s, o.k);
       if (!o.leave) return who + ' ainda tem ' + nTerr(tc) + '.';
       if (o.done) return 'Você já derrubou ' + who + '.';
-      if (tc <= o.leave) return who + ' tem ' + nTerr(tc) + '. Conquiste um território dele pra cumprir.';
-      return who + ' tem ' + nTerr(tc) + '. Falta você deixar ele com ' + o.leave + ' ou menos.';
+      if (tc <= o.leave) return who + ' tem ' + nTerr(tc) + '. Conquiste um território de ' + who + ' pra cumprir.';
+      return who + ' tem ' + nTerr(tc) + '. Falta você deixar ' + who + ' com ' + o.leave + ' ou menos.';
     }
     return '';
   }
@@ -365,7 +368,7 @@
       if (t >= 0 && s.terr[t].o === k) { s.terr[t].a += TERR_BONUS; extra.push(T[t].s); }   // carta de um território que é seu: tropas a mais nele
     });
     s.pool += v; s.trades = (s.trades || 0) + 1;
-    say(s, nm(s, k) + ' trocou 3 cartas por ' + v + ' tropas' + (extra.length ? ', mais ' + TERR_BONUS + ' em ' + extra.join(' e ') : '') + '.');
+    say(s, nm(s, k) + ' trocou 3 cartas por ' + v + ' tropas' + (extra.length ? ', mais ' + TERR_BONUS + ' em ' + extra.join(' e ').replace(/\.$/, '') : '') + '.');
     return true;
   }
   function trade(s) { return canTrade(s, s.turn) ? tradeNow(s, s.turn) : false; }
@@ -448,7 +451,7 @@
       if (!o || o.t !== 'kill' || o.done || o.k !== d || left > (o.leave || 0)) return;
       if (x === k) { o.done = true; return; }
       if (left > 0 && !o.down) return;
-      var nx = nextTarget(s, x, o);
+      var nx = nextTarget(s, x, o, false, k);   // k deu o golpe: o território que ele acabou de ganhar não conta
       if (nx === undefined && left === 0) nx = nextTarget(s, x, o, true);   // alvo eliminado e ninguém mais de pé: vale quem ainda está no mapa
       if (nx !== undefined) { o.k = nx; o.moved = true; }
     });
