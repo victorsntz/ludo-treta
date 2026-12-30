@@ -61,6 +61,7 @@
       '😂': function () { [0, 1, 2, 3, 4].forEach(function (i) { tone(i % 2 ? 560 : 720, i * 0.11, 0.09, 'square', 0.12, i % 2 ? 480 : 640); }); },
       '💀': function () { tone(230, 0, 0.7, 'sawtooth', 0.16, 55); tone(115, 0.05, 0.7, 'square', 0.08, 40); },
       '🤡': function () { tone(330, 0, 0.13, 'square', 0.15); tone(247, 0.16, 0.26, 'square', 0.15); },
+      '🖕': function () { tone(95, 0, 0.45, 'sawtooth', 0.2, 60); rattle(0, 0.4, 0.45); tone(70, 0.12, 0.3, 'square', 0.1, 50); },
       '🙏': function () { [523, 659, 784].forEach(function (f) { tone(f, 0, 0.7, 'sine', 0.12); }); },
       '😡': function () { tone(120, 0, 0.5, 'sawtooth', 0.2, 70); rattle(0, 0.3, 0.3); },
       '🔥': function () { rattle(0, 0.5, 0.5); tone(200, 0, 0.5, 'triangle', 0.14, 950); }
@@ -158,7 +159,7 @@
 
   /* ---------- estado ---------- */
   var S = null, V = -1, FXV = -1, CODE = null, busy = false, polling = false, offline = false;
-  var TURN_MS = 30000, EMOJIS = ['😂', '💀', '🤡', '🙏', '😡', '🔥'];
+  var TURN_MS = 30000, EMOJIS = ['😂', '💀', '🤡', '🖕', '🙏', '😡', '🔥'];
   var ui = { view: null, target: null, rolling: false, lastRollId: -1, lastChange: Date.now(), autoT: null, sheet: null, overSeen: false, taps: [] };
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view');
