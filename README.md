@@ -23,3 +23,13 @@ Na partida também tem reação em emoji, chat de texto e voz. A voz vai direto 
 A partida inteira é um JSON guardado em uma linha da tabela `ludo_rooms` no Supabase. Reações e chat ficam em uma coluna separada da mesma linha, e a tabela `ludo_signal` guarda por 15 minutos os recados da chamada de voz. Quem joga grava a nova versão e os outros celulares buscam a cada segundo. Não tem servidor próprio nem build: é só publicar os três arquivos.
 
 Para testar sem internet, abra `index.html?local=1`. A sala fica guardada no próprio navegador. Use `&eu=1`, `&eu=2` em abas diferentes para simular vários jogadores.
+
+## Domínio Treta
+
+Na pasta `dominio/` mora um segundo jogo: conquista de território pra até 4 pessoas, feito pra jogar no computador. Tropas, batalha no dado, cartas que viram tropas e um objetivo secreto pra cada um. O mapa, os nomes, as cartas e os objetivos são originais.
+
+- `dominio/engine.js` tem as regras e o mapa (29 territórios em 5 regiões).
+- `dominio/app.js` desenha o mapa e cuida da sala. A parte de sala, som, reações, chat e voz é a mesma do Ludo.
+- Usa as mesmas tabelas do Supabase. Cada sala guarda de qual jogo ela é.
+
+O mapa nasce de uma grade de hexágonos, que define quem é vizinho de quem. Na tela, os cantos são deslocados e as fronteiras serrilhadas por uma conta fixa, então o desenho sai igual pra todo mundo.

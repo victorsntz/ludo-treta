@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Domínio Treta</title>
+<meta name="description" content="Jogo de conquista de território online, pra jogar no computador. Tropas, batalha no dado, cartas e um objetivo secreto pra cada um. Até 4 pessoas.">
+<meta name="theme-color" content="#c7b4ff">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Figtree:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Layout de computador: mapa grande à esquerda; placar, comandos, cartas e chat numa coluna à direita.
+     Em tela estreita vira coluna única, só pra não quebrar.
+     Visual de adesivo: contorno grosso de tinta e sombra dura, sem degradê. */
+  --bg:#c7b4ff; --ink:#17131f; --paper:#fff8ea; --mute:#6b6478;
+  --c0:#ff4d3d; --c1:#ffc531; --c2:#19b36b; --c3:#2d8cff;
+  --display:'Bowlby One','Arial Black',Impact,sans-serif;
+  --body:'Figtree',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --line:2.5px solid var(--ink); --drop:0 4px 0 var(--ink); --r:14px;
+  color-scheme:light;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-weight:500;font-size:16px;line-height:1.35;
+  -webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+[hidden]{display:none!important}
+
+#app{height:100%;max-width:520px;margin:0 auto;display:flex;flex-direction:column;padding:10px 14px 12px;gap:10px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+.logo{font-family:var(--display);font-weight:400;font-size:22px;letter-spacing:.5px;line-height:1;user-select:none;-webkit-user-select:none}
+.logo span{color:var(--paper);-webkit-text-stroke:1.5px var(--ink);paint-order:stroke fill;text-shadow:0 2px 0 var(--ink)}
+.top-r{display:flex;gap:6px}
+.chip{background:var(--paper);border:var(--line);border-radius:999px;padding:5px 9px;font-weight:800;font-size:13px;white-space:nowrap}
+@media (max-width:400px){.logo{font-size:19px}}
+#view{flex:1;min-height:0;display:flex;flex-direction:column}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--paper);border:var(--line);border-radius:var(--r);
+  box-shadow:var(--drop);padding:12px 16px;font-weight:800;font-size:16px;text-decoration:none;color:var(--ink);transition:transform .08s,box-shadow .08s}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.btn.pri{background:var(--c1)}
+.btn.dark{background:var(--ink);color:var(--paper)}
+.btn.sm{padding:8px 12px;font-size:14px;border-radius:11px}
+.btn:disabled{opacity:.45;box-shadow:none;transform:none;cursor:default}
+.field{width:100%;background:var(--paper);border:var(--line);border-radius:var(--r);padding:12px 14px;font-weight:700;font-size:17px}
+.field::placeholder{color:var(--mute);font-weight:500}
+.card{background:var(--paper);border:var(--line);border-radius:18px;box-shadow:var(--drop);padding:16px}
+.stack{display:flex;flex-direction:column;gap:10px}
+.row{display:flex;gap:8px;align-items:center}
+.row > .grow{flex:1;min-width:0}
+.label{font-weight:800;font-size:13px;text-transform:uppercase;letter-spacing:.6px}
+.hint{color:var(--mute);font-size:14px}
+
+/* início e sala de espera */
+.home{gap:14px;overflow-y:auto;padding-bottom:8px}
+.hero{font-family:var(--display);font-size:clamp(40px,13vw,58px);line-height:.92;text-wrap:balance;margin-top:6px}
+.hero em{font-style:normal;color:var(--paper);-webkit-text-stroke:2px var(--ink);paint-order:stroke fill;text-shadow:0 4px 0 var(--ink)}
+.sub{font-size:17px;font-weight:700;max-width:30ch}
+.code{font-family:var(--display);font-size:44px;letter-spacing:6px;line-height:1}
+.seats{display:grid;gap:8px}
+.seat{display:flex;align-items:center;gap:10px;border:var(--line);border-radius:12px;padding:9px 12px;background:#fff;font-weight:800}
+.seat.free{background:transparent;border-style:dashed;color:var(--mute);font-weight:500}
+.dot{width:20px;height:20px;border-radius:50%;border:var(--line);flex:none}
+.seat small{margin-left:auto;font-weight:700;font-size:12px;color:var(--mute)}
+.seg{display:flex;border:var(--line);border-radius:12px;overflow:hidden;background:#fff}
+.seg button{flex:1;border:0;background:transparent;padding:9px 0;font-weight:800;border-right:var(--line)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+
+/* partida */
+.game{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
+.players{display:grid;grid-template-columns:1fr 1fr;gap:6px;flex:none}
+.pl{display:flex;align-items:center;gap:7px;background:var(--paper);border:var(--line);border-radius:11px;padding:5px 8px;min-width:0;font-size:13px}
+.pl .dot{width:15px;height:15px;border-width:2px}
+.pl b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800;min-width:0}
+.pl i{font-style:normal;margin-left:auto;white-space:nowrap;font-weight:700;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+.pl i{font-size:11px}
+.pl{gap:5px;padding:5px 7px}
+.pl .eu{flex:none;font-size:9px;font-weight:800;text-transform:uppercase;border:1.5px solid currentColor;border-radius:999px;padding:0 5px;line-height:1.5}
+.pl.on{background:var(--ink);color:var(--paper);box-shadow:0 3px 0 rgba(23,19,31,.35)}
+.pl.on i{color:var(--paper);opacity:.8}
+.pl.ice{background:#d9f1ff}
+.boardwrap{flex:1;min-height:0;position:relative}
+#board{position:absolute;inset:0;width:100%;height:100%;display:block}
+.panel{flex:none;background:var(--paper);border:var(--line);border-radius:18px;box-shadow:var(--drop);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.status{display:flex;align-items:center;gap:8px;min-height:40px}
+.status .txt{flex:1;min-width:0}
+.status strong{display:block;font-weight:800;font-size:16px;line-height:1.2}
+.status span{display:block;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl.dead{opacity:.55}
+.pl.me b{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:2px}
+.dot.sm{width:14px;height:14px;border-width:2px;align-self:center}
+.ctrl{display:flex;gap:8px;align-items:center;min-height:46px}
+.ctrl .grow{flex:1;min-width:0}
+.ctrl .pool{display:flex;align-items:center;gap:8px;font-weight:700;font-size:12px;line-height:1.15}
+.ctrl .pool b{font-family:var(--display);font-weight:400;font-size:30px;line-height:1;min-width:46px;text-align:center;background:var(--c1);border:var(--line);border-radius:12px;padding:5px 8px;box-shadow:0 3px 0 var(--ink);font-variant-numeric:tabular-nums}
+.ctrl .seg{flex:1}
+.ctrl .seg button{padding:9px 0;font-size:14px}
+.stp{display:flex;align-items:center;gap:5px}
+.stp b{font-family:var(--display);font-weight:400;font-size:22px;min-width:30px;text-align:center;font-variant-numeric:tabular-nums}
+.stp .btn{padding:6px 13px;font-size:18px;line-height:1}
+.legend{display:flex;gap:3px;width:100%}
+.legend span{flex:auto;text-align:center;border:2px solid var(--ink);border-radius:999px;padding:2px 4px;font-size:11px;font-weight:700;white-space:nowrap}
+.hand{display:flex;gap:6px;align-items:center}
+.cards{display:flex;gap:4px;flex:1;min-width:0}
+.cd{flex:none;width:30px;height:40px;display:grid;place-items:center;font-size:18px;background:#fff;border:2px solid var(--ink);border-radius:8px;box-shadow:0 2px 0 var(--ink)}
+.cd.slot{border-style:dashed;background:transparent;box-shadow:none}
+.hand .btn{white-space:nowrap;padding:8px 10px}
+.dock{display:contents}
+.game .players{order:0}
+.game .boardwrap{order:1;min-height:240px}
+.game .panel{order:2}
+
+/* mapa */
+.sea{fill:#cfeaff;stroke:var(--ink);stroke-width:1.1}
+.bridge{fill:none;stroke:var(--ink);stroke-width:1.1;stroke-dasharray:1.8 1.7;stroke-linecap:round}
+.land path{fill:var(--ink)}
+.coast path{fill:var(--ink);stroke:var(--ink);stroke-width:2;stroke-linejoin:round}
+.t{cursor:pointer;transform-box:fill-box;transform-origin:center;transition:transform .14s,opacity .2s}
+.t .fillp{transition:fill .25s}
+.t .band{fill:none;stroke-width:3.2;stroke-linejoin:round}
+.t .edge{fill:none;stroke:var(--ink);stroke-width:.5;stroke-linejoin:round}
+.lb{cursor:pointer;transition:opacity .2s}
+.lb .badge{fill:var(--paper);stroke:var(--ink);stroke-width:.6;transform-box:fill-box;transform-origin:center}
+.lb .num{font-family:var(--display);font-size:5.2px;text-anchor:middle;fill:var(--ink);pointer-events:none;transform-box:fill-box;transform-origin:center}
+.lb .tn{font-family:var(--body);font-weight:800;font-size:2.7px;text-anchor:middle;fill:var(--ink);stroke:rgba(255,255,255,.9);stroke-width:.7;stroke-linejoin:round;paint-order:stroke fill;pointer-events:none}
+.t.can .edge{stroke-width:1.3}
+.lb.can .badge{fill:#fff;animation:badge 1s ease-in-out infinite}
+.t.tgt .edge{stroke-width:1.5;stroke-dasharray:2 1.4;animation:march .5s linear infinite}
+.t.can:hover,.t.tgt:hover{transform:scale(1.04)}
+.t.sel,.t.sel2{transform:scale(1.06)}
+.t.sel .edge,.t.sel2 .edge{stroke-width:1.9}
+.t.dim,.lb.dim{opacity:.4}
+.t.flip{animation:tflip .55s ease-out}
+.lb.bump .badge,.lb.bump .num{animation:numbump .32s ease-out}
+@keyframes badge{0%,100%{transform:scale(1)}50%{transform:scale(1.2)}}
+@keyframes march{to{stroke-dashoffset:-3.4}}
+@keyframes tflip{0%{transform:scale(1)}35%{transform:scale(1.22) rotate(5deg)}100%{transform:scale(1)}}
+@keyframes numbump{0%{transform:scale(1)}50%{transform:scale(1.7)}100%{transform:scale(1)}}
+.arrow{stroke:var(--ink);stroke-width:1.6;stroke-linecap:round;stroke-dasharray:.1 2.8;pointer-events:none}
+
+/* batalha: aparece em cima do mapa */
+.battlepop{position:absolute;left:50%;top:44%;width:250px;z-index:5;pointer-events:none;background:var(--paper);border:3px solid var(--ink);border-radius:18px;box-shadow:0 6px 0 var(--ink);padding:10px 12px 12px;
+  display:flex;flex-direction:column;gap:6px;align-items:center;animation:battlepop 2.6s ease-out forwards}
+.bp-h{display:flex;align-items:center;gap:7px;font-size:13px}
+.bp-h b{border:2px solid var(--ink);border-radius:999px;padding:1px 9px;font-weight:800;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bp-t{font-size:12px;font-weight:700;color:var(--mute);text-align:center}
+.bp-d{display:grid;grid-template-columns:auto repeat(3,34px);gap:6px 7px;align-items:center}
+.bp-d em{font-style:normal;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--mute)}
+.mini{width:34px;height:34px;border:2.5px solid var(--ink);border-radius:8px;padding:4px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);gap:1px;box-shadow:0 2px 0 var(--ink);animation:tumble .45s ease-out backwards}
+.mini u{border-radius:50%;text-decoration:none}
+.mini u.p{background:var(--ink)}
+.mini.lost{opacity:.3;box-shadow:none}
+.bp-r{font-family:var(--display);font-size:15px;line-height:1.15;text-align:center;text-wrap:balance}
+@keyframes tumble{0%{transform:rotate(-200deg) scale(.3)}70%{transform:rotate(12deg) scale(1.12)}100%{transform:none}}
+@keyframes battlepop{0%{transform:translate(-50%,-50%) scale(.4);opacity:0}7%{transform:translate(-50%,-50%) scale(1.06);opacity:1}12%{transform:translate(-50%,-50%) scale(1)}86%{transform:translate(-50%,-50%) scale(1);opacity:1}100%{transform:translate(-50%,-58%) scale(.95);opacity:0}}
+
+/* folhas e avisos */
+#sheet{position:fixed;inset:0;background:rgba(23,19,31,.55);display:flex;align-items:flex-end;justify-content:center;padding:14px;z-index:10}
+#sheet .box{width:100%;max-width:492px;max-height:88%;overflow-y:auto;background:var(--paper);border:var(--line);border-radius:20px;box-shadow:var(--drop);padding:18px;display:flex;flex-direction:column;gap:12px}
+#sheet h2{font-family:var(--display);font-weight:400;font-size:24px;line-height:1.05;text-wrap:balance}
+#sheet .big{font-size:54px;line-height:1}
+.nums{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.nums .btn{padding:12px 0;font-family:var(--display);font-weight:400;font-size:20px}
+.rules{display:grid;gap:8px;font-size:15px}
+.rules p{max-width:60ch}
+.clist{display:grid;gap:6px}
+.clist div{display:flex;gap:9px;align-items:baseline;font-size:14px}
+.clist b{white-space:nowrap}
+.timer{height:9px;border:2px solid var(--ink);border-radius:999px;overflow:hidden;background:#fff}
+.timer i{display:block;height:100%;background:var(--tc,var(--ink));transform-origin:left center;animation:drain 90s linear forwards}
+@keyframes drain{to{transform:scaleX(0)}}
+.react{display:flex;gap:4px;justify-content:space-between}
+.react button{flex:1;border:var(--line);border-radius:999px;background:#fff;font-size:18px;line-height:1;padding:5px 0;min-width:0;box-shadow:0 2px 0 var(--ink)}
+.react button:active{transform:translateY(2px);box-shadow:none}
+.react .voice{flex:1.25;border-style:dashed}
+.react .chatbtn{flex:1.25;position:relative;background:var(--c1)}
+.react .chatbtn em{position:absolute;top:-7px;right:-4px;min-width:18px;background:var(--c0);color:#fff;border:2px solid var(--ink);border-radius:999px;font-style:normal;font-weight:800;font-size:11px;line-height:1.3;padding:0 3px}
+.chatlog{display:flex;flex-direction:column;gap:6px;max-height:42vh;min-height:90px;overflow-y:auto;padding:2px}
+.msg{display:flex;gap:7px;align-items:baseline;font-size:15px;overflow-wrap:anywhere}
+.msg b,.bubble b{flex:none;border:2px solid var(--ink);border-radius:999px;padding:0 8px;font-size:12px;font-weight:800;white-space:nowrap}
+.msg.mine{flex-direction:row-reverse;text-align:right}
+.side{display:none}
+#bubbles{position:fixed;left:0;right:0;top:54px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:0 14px;pointer-events:none;z-index:14}
+.bubble{display:flex;gap:7px;align-items:baseline;max-width:480px;background:var(--paper);border:var(--line);border-radius:16px;box-shadow:0 3px 0 var(--ink);padding:7px 11px;font-weight:700;font-size:15px;
+  overflow-wrap:anywhere;animation:bubble 4.2s ease-out forwards}
+@keyframes bubble{0%{transform:translateY(-14px) scale(.9);opacity:0}6%{transform:none;opacity:1}88%{opacity:1}100%{opacity:0;transform:translateY(-8px)}}
+.react .voice.on{background:var(--c2);border-style:solid;animation:micon 1.6s ease-in-out infinite}
+.react .voice.muted{background:var(--ink);border-style:solid}
+@keyframes micon{0%,100%{box-shadow:0 2px 0 var(--ink)}50%{box-shadow:0 2px 0 var(--ink),0 0 0 4px rgba(25,179,107,.35)}}
+.medal{font-size:20px;line-height:1}
+.wins{font-size:13px;font-weight:800;white-space:nowrap}
+#fx{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:15}
+.fxbig{position:absolute;display:flex;flex-direction:column;align-items:center;gap:2px;transform:translate(-50%,-50%);animation:fxbig 1.9s ease-out forwards}
+.fxbig .em{font-size:92px;line-height:1;filter:drop-shadow(0 4px 0 var(--ink))}
+.fxbig .who{border:var(--line);border-radius:999px;padding:2px 10px;font-weight:800;font-size:14px;color:var(--ink);white-space:nowrap}
+.fxp{position:absolute;bottom:-50px;line-height:1;animation:fxrise 1.8s ease-in forwards}
+@keyframes fxbig{0%{transform:translate(-50%,-50%) scale(.2) rotate(-20deg);opacity:0}12%{transform:translate(-50%,-50%) scale(1.25) rotate(8deg);opacity:1}24%{transform:translate(-50%,-50%) scale(1) rotate(-4deg)}80%{transform:translate(-50%,-50%) scale(1) rotate(3deg);opacity:1}100%{transform:translate(-50%,-70%) scale(1.1);opacity:0}}
+@keyframes fxrise{0%{transform:translateY(0) rotate(0);opacity:1}100%{transform:translateY(-105vh) rotate(40deg);opacity:.2}}
+.cardpop{position:absolute;left:50%;top:38%;width:190px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;background:var(--paper);
+  border:3px solid var(--ink);border-radius:20px;box-shadow:0 7px 0 var(--ink);padding:0 14px 14px;overflow:hidden;animation:cardpop 2.3s ease-out forwards}
+.cp-top{align-self:stretch;margin:0 -14px 6px;padding:6px 10px;border-bottom:3px solid var(--ink);font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-e{font-size:64px;line-height:1.05}
+.cp-n{font-family:var(--display);font-size:21px;line-height:1.05}
+.cp-d{font-size:13px;font-weight:700;color:var(--mute);text-wrap:balance}
+@keyframes cardpop{0%{transform:translate(-50%,-50%) scale(.2) rotateY(90deg) rotate(-14deg);opacity:0}10%{transform:translate(-50%,-50%) scale(1.12) rotate(4deg);opacity:1}18%{transform:translate(-50%,-50%) scale(1) rotate(-2deg)}85%{transform:translate(-50%,-50%) scale(1) rotate(-2deg);opacity:1}100%{transform:translate(-50%,-90%) scale(.8) rotate(6deg);opacity:0}}
+.banner{position:absolute;left:50%;top:30%;font-family:var(--display);font-size:clamp(44px,15vw,68px);line-height:1;white-space:nowrap;color:var(--c1);
+  -webkit-text-stroke:3px var(--ink);paint-order:stroke fill;text-shadow:0 6px 0 var(--ink);animation:bannerpop 1.3s ease-out forwards}
+@keyframes bannerpop{0%{transform:translate(-50%,-50%) scale(.3) rotate(-10deg);opacity:0}15%{transform:translate(-50%,-50%) scale(1.15) rotate(-4deg);opacity:1}28%{transform:translate(-50%,-50%) scale(1) rotate(-3deg)}75%{transform:translate(-50%,-50%) scale(1) rotate(-3deg);opacity:1}100%{transform:translate(-50%,-50%) scale(1.5) rotate(-3deg);opacity:0}}
+#toast{position:fixed;left:50%;top:14px;transform:translate(-50%,-160%);background:var(--ink);color:var(--paper);border-radius:999px;padding:9px 16px;font-weight:800;font-size:14px;
+  transition:transform .25s;z-index:20;max-width:92vw;text-align:center;pointer-events:none}
+#toast.show{transform:translate(-50%,0)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (min-width:900px){
+  /* computador: o mapa ocupa a esquerda inteira; à direita ficam placar, comandos, cartas e chat */
+  #app{max-width:1760px;padding:10px 18px 14px}
+  .home{width:100%;max-width:520px;margin:0 auto}
+  .game{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:0 18px}
+  .game .boardwrap{grid-column:1;grid-row:1;order:0}
+  .dock{display:flex;flex-direction:column;gap:10px;min-height:0;grid-column:2;grid-row:1}
+  .game .players,.game .panel{order:0}
+  .side{display:flex;flex:1;min-height:130px;flex-direction:column;gap:10px;background:var(--paper);border:var(--line);border-radius:18px;box-shadow:var(--drop);padding:14px;margin-bottom:4px}
+  .side .chatlog{flex:1;max-height:none;min-height:0}
+  .react .chatbtn{display:none}
+  .pl{font-size:14px;padding:7px 9px}
+  .pl i{font-size:12px}
+  .status strong{font-size:17px}
+  .status{min-height:60px;align-items:flex-start}
+  .status span{white-space:normal}
+  #sheet{align-items:center}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <h1 class="logo" id="logo">DOMÍNIO <span>TRETA</span></h1>
+    <div class="top-r">
+      <button class="chip" id="btnMute" data-act="mute" aria-label="Ligar ou desligar o som">🔊</button>
+      <button class="chip" id="btnRoom" data-act="room" aria-label="Sala e link" hidden></button>
+      <button class="chip" data-act="rules">Regras</button>
+    </div>
+  </header>
+  <main id="view"></main>
+</div>
+<div id="sheet" hidden><div class="box" id="sheetBox"></div></div>
+<div id="fx" aria-hidden="true"></div>
+<div id="bubbles" aria-live="polite"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

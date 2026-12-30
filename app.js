@@ -959,7 +959,9 @@
     CODE = code; S = null; V = -1; FXV = -1; ui.view = null; render();
     try {
       polling = false; await pull();
-      if (!S) { toast('Não achei a sala ' + code + '.'); leaveLocal(); } else setUrl(code);
+      if (!S) { toast('Não achei a sala ' + code + '.'); leaveLocal(); }
+      else if (S.game) { toast('Essa sala é de outro jogo.'); leaveLocal(); }   // sala do Domínio Treta aberta no Ludo
+      else setUrl(code);
     } catch (e) { netErr(); }
   }
 
