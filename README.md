@@ -26,10 +26,12 @@ Para testar sem internet, abra `index.html?local=1`. A sala fica guardada no pr�
 
 ## Domínio Treta
 
-Na pasta `dominio/` mora um segundo jogo: conquista de território pra até 4 pessoas, feito pra jogar no computador. Tropas, batalha no dado, cartas que viram tropas e um objetivo secreto pra cada um. O mapa, os nomes, as cartas e os objetivos são originais.
+Na pasta `dominio/` mora um segundo jogo: conquista de território pra até 4 pessoas, feito pra jogar no computador. Tropas, batalha no dado, cartas que viram tropas e um objetivo secreto pra cada um.
 
-- `dominio/engine.js` tem as regras e o mapa (29 territórios em 5 regiões).
+O tabuleiro é o mapa-múndi real: 46 territórios feitos de países de verdade, em 6 continentes, com uma capital por continente. A divisão em territórios, as cartas e os objetivos são próprios do jogo.
+
+- `dominio/engine.js` tem as regras e os dois tipos de partida: Rápida (teto de rodadas, vence por pontos se ninguém cumprir o objetivo) e Clássica.
+- `dominio/world.js` é o mapa, gerado. Não edite na mão.
+- `dominio/tools/build-world.js` gera o mapa a partir do Natural Earth 1:110m (domínio público): agrupa os países em territórios, parte os países gigantes por meridiano, projeta, suaviza o contorno e descobre quem faz fronteira com quem. Para rodar: `npm install world-atlas topojson-client` e `node build-world.js ../world.js`.
 - `dominio/app.js` desenha o mapa e cuida da sala. A parte de sala, som, reações, chat e voz é a mesma do Ludo.
 - Usa as mesmas tabelas do Supabase. Cada sala guarda de qual jogo ela é.
-
-O mapa nasce de uma grade de hexágonos, que define quem é vizinho de quem. Na tela, os cantos são deslocados e as fronteiras serrilhadas por uma conta fixa, então o desenho sai igual pra todo mundo.

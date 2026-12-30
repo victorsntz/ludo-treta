@@ -5,6 +5,9 @@
 (function () {
   'use strict';
   var E = window.DominioEngine;
+  // Capitais ligadas nos dois modos: +1 tropa por turno pra quem controla cada uma.
+  // (Fica aqui, e não no engine, só enquanto a afinação do modo Rápido roda em cima do engine sem capitais.)
+  Object.keys(E.MODES).forEach(function (m) { E.MODES[m].capBonus = 1; });
   var CFG = {
     url: 'https://stcskyelzuynfnmdrnth.supabase.co',
     key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN0Y3NreWVsenV5bmZubWRybnRoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAyNTc1MTcsImV4cCI6MjEwNTgzMzUxN30.NAMhdQBdFi1GdM9QUYAaCzpPwNZgZAJvaietjLIi2-A'
@@ -172,6 +175,7 @@
   var S = null, V = -1, FXV = -1, CODE = null, busy = false, polling = false, offline = false;
   var TURN_MS = 90000, EMOJIS = ['😂', '💀', '🤡', '🖕', '🙏', '😡', '🔥'];
   var ui = { view: null, from: null, to: null, per: 1, amount: 1, info: null, lastChange: Date.now(), sheet: null, overSeen: false };
+  ui.mode = store.get('dom_mode') === 'dono' ? 'dono' : 'cont';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view');
   function esc(t) { return String(t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -194,7 +198,7 @@
 
   function onChange() {
     ui.lastChange = Date.now();
-    try { soundDiff(ui.prev, S); eventDiff(ui.prev, S); } catch (e) {}
+    try { soundDiff(ui.prev, S); eventDiff(ui.prev, S); logDiff(ui.prev, S); } catch (e) {}
     setTimeout(restartTimer, 0);
     ui.prev = S ? JSON.parse(JSON.stringify(S)) : null;
     fixSelection();
@@ -275,7 +279,7 @@
   function chatAdd(k, text, quiet) {
     if (!S || !S.seats[k] || typeof text !== 'string') return;
     chat.log.push({ k: k, name: seatName(k), t: text.slice(0, 120) });
-    if (chat.log.length > 60) chat.log.shift();
+    if (chat.log.length > 150) chat.log.shift();
     chatList();
     if (ui.sheet === 'chat' || quiet || (ui.view === 'game' && wide())) return;
     if (k !== mySeat()) {
@@ -285,6 +289,14 @@
       b.appendChild(who); b.appendChild(tx); $('bubbles').appendChild(b);
       setTimeout(function () { b.remove(); }, 4200);
     }
+  }
+  /* O que acontece na partida entra na coluna do chat como linha do jogo, pra quem piscou não perder nada. */
+  function logDiff(P, N) {
+    if (!N || !N.log || N.phase === 'lobby') return;
+    var had = P && P.log && P.phase !== 'lobby' && P.gid === N.gid ? P.logId : 0, n = Math.min(N.log.length, Math.max(0, N.logId - had));
+    for (var i = n - 1; i >= 0; i--) chat.log.push({ sys: true, t: N.log[i] });
+    while (chat.log.length > 150) chat.log.shift();
+    if (n) chatList();
   }
   function updChatBtn() {
     var b = $('btnChat'); if (!b) return;
@@ -297,6 +309,7 @@
     box.innerHTML = '';
     if (!chat.log.length) { var e = document.createElement('p'); e.className = 'hint'; e.textContent = 'Ninguém falou nada ainda. Começa a provocação.'; box.appendChild(e); }
     chat.log.forEach(function (m) {
+      if (m.sys) { var sy = document.createElement('div'); sy.className = 'msg sys'; sy.textContent = m.t; box.appendChild(sy); return; }
       var row = document.createElement('div'), who = document.createElement('b'), tx = document.createElement('span');
       row.className = 'msg' + (m.k === mySeat() ? ' mine' : ''); who.textContent = m.name; who.style.background = COLORS[m.k]; tx.textContent = m.t;
       row.appendChild(who); row.appendChild(tx); box.appendChild(row);
@@ -479,6 +492,7 @@
     el.querySelector('.bp-r').textContent = b.took ? an + ' TOMOU ' + E.T[b.to].n.toUpperCase() + '!' : an + ' perdeu ' + b.la + ' · ' + dn + ' perdeu ' + b.ld;
     // aparece em cima do mapa, sem tampar o painel de comandos
     var host = document.querySelector('.boardwrap') || $('fx');
+    el.style.left = (GEO[b.from].x + GEO[b.to].x) / 2 < MAPW / 2 ? '72%' : '28%';
     host.appendChild(el); setTimeout(function () { el.remove(); }, 2600);
   }
   function eventDiff(P, N) {
@@ -505,16 +519,24 @@
     if (!S || S.phase !== 'play' || ui.view !== 'game' || busy) return;
     var me = mySeat(), el = Date.now() - ui.lastChange;
     if (me < 0) return;
+    var left = Math.ceil((TURN_MS - el) / 1000), tm = $('timer');
+    if (tm) { tm.dataset.left = left <= 20 && left >= 0 ? left + ' s' : ''; tm.classList.toggle('hurry', left <= 20); }
     if (S.turn === me) {
+      if (S.away && S.away[me] && !document.hidden && !ui.backAt) {   // eu estava marcado como ausente e voltei: aviso a mesa e ganho o tempo cheio
+        ui.backAt = Date.now(); setTimeout(function () { ui.backAt = 0; }, 5000);
+        commit(function (s) { if (s.phase !== 'play' || s.turn !== me || !s.away || !s.away[me]) return false; s.away[me] = 0; });
+        return;
+      }
       if (el > TURN_MS - 5500 && el <= TURN_MS) SND.tick();
       if (el <= TURN_MS) return;
       ui.lastChange = Date.now() - TURN_MS + 6000;
-      commit(function (s) { if (s.phase !== 'play' || s.turn !== me) return false; E.timeout(s, Math.random); });
+      commit(function (s) { if (s.phase !== 'play' || s.turn !== me) return false; E.timeout(s, Math.random); }).then(function (ok) { if (ok) toast('Seu tempo acabou. O jogo passou a sua vez.'); });
       return;
     }
     // quem está na vez sumiu: depois de uma folga, outro jogador passa a vez por ele (um de cada vez, pela ordem da mesa)
-    var act = E.active(S), rank = (act.indexOf(me) - act.indexOf(S.turn) + act.length) % act.length;
-    if (el > TURN_MS + 4000 + rank * 2500) {
+    // quem já perdeu a vez por tempo é tratado como ausente: a mesa espera só 15 segundos por ele
+    var act = E.active(S), rank = (act.indexOf(me) - act.indexOf(S.turn) + act.length) % act.length, lim = S.away && S.away[S.turn] ? 15000 : TURN_MS;
+    if (el > lim + 4000 + rank * 2500) {
       var t0 = S.turn, n0 = S.turns;
       ui.lastChange = Date.now() - TURN_MS; // se não der certo, tenta de novo depois de outra folga
       commit(function (s) { if (s.phase !== 'play' || s.turn !== t0 || s.turns !== n0) return false; E.timeout(s, Math.random); });
@@ -525,12 +547,13 @@
   function fixSelection() {
     var me = mySeat();
     if (!S || S.phase !== 'play' || S.turn !== me) { ui.from = null; ui.to = null; ui.pkey = null; return; }
-    if (S.step !== ui.stepWas) { ui.from = null; ui.to = null; ui.stepWas = S.step; }
+    if (S.step !== ui.stepWas) { ui.from = null; ui.to = null; ui.stepWas = S.step; ui.guardAt = Date.now(); }
+    if (ui.turnWas !== S.turns) { ui.turnWas = S.turns; ui.per = 1; }
     if (S.step === 'reinforce') { ui.from = null; ui.to = null; }
     else if (S.step === 'attack') {
       if (S.pending) {
         var key = S.bid + ':' + S.pending.from + ':' + S.pending.to;
-        if (ui.pkey !== key) { ui.pkey = key; ui.amount = S.pending.max; }
+        if (ui.pkey !== key) { ui.pkey = key; ui.amount = S.pending.max; ui.guardAt = Date.now(); }
         ui.from = S.pending.from; ui.to = S.pending.to;
       } else {
         ui.pkey = null;
@@ -544,81 +567,78 @@
     }
   }
 
-  /* ---------- mapa ----------
-     O esqueleto é uma grade de hexágonos, que garante quem é vizinho de quem. Pra virar mapa, cada canto
-     da grade é empurrado pra um lado, cada fronteira ganha um serrilhado e o conjunto todo é entortado.
-     Tudo sai de uma conta fixa, então o desenho é idêntico no computador de todo mundo. */
-  var HR = 10, HX = Math.sqrt(3) * HR, HY = 15, OX = 15.5, OY = 15.5, GEO = null, MAPW = 165, MAPH = 109, tEl = {}, lbEl = {}, shownO = {}, shownA = {};
-  function hsh(str) {
-    var h = 2166136261;
-    for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
-    h ^= h >>> 13; h = Math.imul(h, 1540483477); h ^= h >>> 15;
-    return (h >>> 0) / 4294967296;
-  }
-  function warp(x, y) {
-    return [x + 2.4 * Math.sin(y * 0.085 + 0.6) + 1.3 * Math.sin(x * 0.05 + y * 0.12 + 2),
-            y + 2.2 * Math.sin(x * 0.07 + 1.9) + 1.1 * Math.cos(x * 0.14 - y * 0.05)];
-  }
-  function buildGeo() {
-    var edgeN = {};
-    var cells = E.T.map(function (t) {
-      var cx = HX * (t.c + (t.row % 2 ? 0.5 : 0)) + OX, cy = HY * t.row + OY, vs = [];
-      for (var i = 0; i < 6; i++) {
-        var a = Math.PI / 180 * (60 * i - 90), x = cx + HR * Math.cos(a), y = cy + HR * Math.sin(a);
-        vs.push({ k: Math.round(x * 10) + '_' + Math.round(y * 10), x: x, y: y });
-      }
-      return vs;
+  /* ---------- mapa-múndi ----------
+     O desenho vem pronto de world.js: cada território é um conjunto de países reais, em projeção de Mercator.
+     Dois jeitos de pintar: por continente, como num tabuleiro (a ficha e a faixa da borda mostram o dono), ou por dono. */
+  var WORLD = E.WORLD, MAPW = WORLD.w, MAPH = WORLD.h, GEO = WORLD.terr, tEl = {}, lbEl = {}, shownO = {}, shownA = {};
+  /* Cada território ganha um tom do continente diferente dos vizinhos, como em atlas: assim a divisão aparece sem depender só da linha. */
+  var SHADE = (function () {
+    var steps = [0, 0.3, -0.16, 0.16, -0.3], out = [];
+    E.T.forEach(function (t, i) {
+      var used = {}; E.ADJ[i].forEach(function (j) { if (j < i && E.T[j].r === t.r) used[out[j]] = 1; });
+      var k = 0; while (used[steps[k]] && k < steps.length - 1) k++;
+      out.push(steps[k]);
     });
-    var ekey = function (a, b) { return a.k < b.k ? a.k + '|' + b.k : b.k + '|' + a.k; };
-    cells.forEach(function (vs) { for (var i = 0; i < 6; i++) { var k = ekey(vs[i], vs[(i + 1) % 6]); edgeN[k] = (edgeN[k] || 0) + 1; } });
-    var vtx = function (v) { var a = hsh(v.k + 'a') * 6.2832, r = hsh(v.k + 'r') * 2.9; return warp(v.x + r * Math.cos(a), v.y + r * Math.sin(a)); };
-    var edge = function (v1, v2) {   // pontos de v1 até v2, sem repetir v2. Litoral é mais recortado que fronteira.
-      var fwd = v1.k < v2.k, A = fwd ? v1 : v2, B = fwd ? v2 : v1, ek = A.k + '|' + B.k, p = vtx(A), q = vtx(B), amp = edgeN[ek] > 1 ? 1.1 : 1.9;
-      var dx = q[0] - p[0], dy = q[1] - p[1], len = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / len, ny = dx / len, pts = [p];
-      for (var i = 1; i <= 3; i++) { var t = i / 4, o = (hsh(ek + i) - 0.5) * 2 * amp; pts.push([p[0] + dx * t + nx * o, p[1] + dy * t + ny * o]); }
-      pts.push(q);
-      if (!fwd) pts.reverse();
-      pts.pop();
-      return pts;
-    };
-    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-    var polys = cells.map(function (vs) {
-      var pts = [], sx = 0, sy = 0;
-      for (var i = 0; i < 6; i++) pts = pts.concat(edge(vs[i], vs[(i + 1) % 6]));
-      vs.forEach(function (v) { var p = vtx(v); sx += p[0]; sy += p[1]; });
-      pts.forEach(function (p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); });
-      return { pts: pts, x: sx / 6, y: sy / 6 };
-    });
-    var dx = 5.5 - x0, dy = 5.5 - y0;   // encosta o desenho na margem e mede o tamanho final
-    MAPW = x1 - x0 + 11; MAPH = y1 - y0 + 11;
-    GEO = polys.map(function (g) {
-      return { d: 'M' + g.pts.map(function (p) { return (p[0] + dx).toFixed(2) + ' ' + (p[1] + dy).toFixed(2); }).join('L') + 'Z', x: g.x + dx, y: g.y + dy };
-    });
+    return out;
+  })();
+  function tint(hex, t) {   // t > 0 clareia, t < 0 escurece
+    var n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255], to = t > 0 ? 255 : 40, a = Math.abs(t);
+    return 'rgb(' + c.map(function (v) { return Math.round(v + (to - v) * a); }).join(',') + ')';
   }
   function mapSVG() {
-    if (!GEO) buildGeo();
-    var w = (MAPW - 1.2).toFixed(1), hh = (MAPH - 1.2).toFixed(1);
-    var h = '<rect x="0.6" y="3.2" width="' + w + '" height="' + hh + '" rx="7" fill="var(--ink)"/><rect class="sea" x="0.6" y="0.6" width="' + w + '" height="' + hh + '" rx="7"/><defs>';
-    E.T.forEach(function (t) { h += '<clipPath id="cp' + t.id + '"><path d="' + GEO[t.id].d + '"/></clipPath>'; });
-    h += '</defs>';
-    E.BRIDGES.forEach(function (b) {   // rota pelo mar, em arco
-      var p = GEO[b[0]], q = GEO[b[1]], mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2 - 5;
-      h += '<path class="bridge" d="M' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + 'Q' + mx.toFixed(1) + ' ' + my.toFixed(1) + ' ' + q.x.toFixed(1) + ' ' + q.y.toFixed(1) + '"/>';
+    var w = MAPW, hh = MAPH, paths = '', i;
+    GEO.forEach(function (g) { paths += '<path fill-rule="evenodd" d="' + g.d + '"/>'; });
+    var h = '<rect x="1.5" y="6" width="' + (w - 3) + '" height="' + (hh - 3) + '" rx="18" fill="var(--ink)"/><rect class="sea" x="1.5" y="1.5" width="' + (w - 3) + '" height="' + (hh - 3) + '" rx="18"/>' +
+      '<defs><clipPath id="frame"><rect x="3" y="3" width="' + (w - 6) + '" height="' + (hh - 6) + '" rx="16.5"/></clipPath>';
+    GEO.forEach(function (g, n) { h += '<clipPath id="cp' + n + '"><path clip-rule="evenodd" d="' + g.d + '"/></clipPath>'; });
+    h += '</defs><g clip-path="url(#frame)">';
+    for (i = 1; i < 12; i++) h += '<line class="grid" x1="' + Math.round(i * w / 12) + '" y1="0" x2="' + Math.round(i * w / 12) + '" y2="' + hh + '"/>';
+    for (i = 1; i < 6; i++) h += '<line class="grid" x1="0" y1="' + Math.round(i * hh / 6) + '" x2="' + w + '" y2="' + Math.round(i * hh / 6) + '"/>';
+    WORLD.links.forEach(function (l) {   // rotas pelo mar. A que liga pelas bordas (Bering) sai por um lado e entra pelo outro.
+      var p = GEO[l[0]], q = GEO[l[1]];
+      if (l[2]) {
+        var a = p.x < q.x ? p : q, b = p.x < q.x ? q : p;
+        h += '<path class="bridge" data-a="' + l[0] + '" data-b="' + l[1] + '" d="M' + a.x + ' ' + a.y + 'L-6 ' + a.y + '"/><path class="bridge" data-a="' + l[0] + '" data-b="' + l[1] + '" d="M' + b.x + ' ' + b.y + 'L' + (w + 6) + ' ' + b.y + '"/>';
+      } else {
+        var mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2 - Math.min(26, Math.abs(p.x - q.x) * 0.2 + 5);
+        h += '<path class="bridge" data-a="' + l[0] + '" data-b="' + l[1] + '" d="M' + p.x + ' ' + p.y + 'Q' + mx.toFixed(1) + ' ' + my.toFixed(1) + ' ' + q.x + ' ' + q.y + '"/>';
+      }
     });
-    h += '<g class="land" transform="translate(0 1.7)">'; E.T.forEach(function (t) { h += '<path d="' + GEO[t.id].d + '"/>'; }); h += '</g>';   // sombra da terra
-    h += '<g class="coast">'; E.T.forEach(function (t) { h += '<path d="' + GEO[t.id].d + '"/>'; }); h += '</g>';                               // contorno do litoral
-    E.T.forEach(function (t) {
-      var g = GEO[t.id], x = g.x.toFixed(2);
-      h += '<g class="t" data-t="' + t.id + '"><path class="fillp" d="' + g.d + '"/>' +
-        '<path class="band" d="' + g.d + '" stroke="' + E.REGIONS[t.r].color + '" clip-path="url(#cp' + t.id + ')"/><path class="edge" d="' + g.d + '"/></g>';
+    h += '<g class="land" transform="translate(0 3)">' + paths + '</g><g class="coast">' + paths + '</g>';
+    GEO.forEach(function (g, n) {
+      h += '<g class="t" data-t="' + n + '"><path class="fillp" fill-rule="evenodd" d="' + g.d + '"/><path class="band" d="' + g.d + '" clip-path="url(#cp' + n + ')"/><path class="edge" d="' + g.d + '"/></g>';
     });
-    h += '<line id="arrow" class="arrow" visibility="hidden"/>';
-    E.T.forEach(function (t) {   // número e nome ficam numa camada por cima, pra nenhum vizinho tampar
-      var g = GEO[t.id], x = g.x.toFixed(2);
-      h += '<g class="lb" data-t="' + t.id + '"><circle class="badge" cx="' + x + '" cy="' + (g.y - 1.6).toFixed(2) + '" r="4.3"/>' +
-        '<text class="num" x="' + x + '" y="' + (g.y + 0.3).toFixed(2) + '"></text><text class="tn" x="' + x + '" y="' + (g.y + 6.2).toFixed(2) + '">' + t.n + '</text></g>';
+    h += '<g id="spokes"></g><line id="arrow" class="arrow" visibility="hidden"/>';
+    GEO.forEach(function (g, n) {   // ficha com o número de tropas, numa camada por cima
+      h += '<g class="lb" data-t="' + n + '"><circle class="hit" cx="' + g.x + '" cy="' + g.y + '" r="14"/><circle class="badge" cx="' + g.x + '" cy="' + g.y + '" r="11.5"/><text class="num" x="' + g.x + '" y="' + (g.y + 4.5).toFixed(1) + '"></text>' +
+        (E.T[n].cap ? '<text class="capstar" x="' + (g.x + 11) + '" y="' + (g.y - 6).toFixed(1) + '">★</text>' : '') + '</g>';
     });
-    return h;
+    // legenda dos continentes num canto do tabuleiro, no Pacífico Sul
+    var keys = Object.keys(E.REGIONS), ly = hh - 46 - keys.length * 15;
+    h += '<g class="mlegend" transform="translate(20 ' + ly + ')"><rect class="mlbox" width="184" height="' + (34 + keys.length * 15) + '" rx="10"/><text class="mlt" x="12" y="19">Continente</text><text class="mlt mlr" x="140" y="19">seus</text><text class="mlt mlr" x="175" y="19">bônus</text>';
+    keys.forEach(function (r, n) {
+      var R = E.REGIONS[r], y = 37 + n * 15;
+      h += '<rect class="mlsw" x="12" y="' + (y - 9) + '" width="13" height="11" rx="3" fill="' + R.color + '"/><text class="mln" x="32" y="' + y + '">' + R.n + '</text><text class="mlp" data-r="' + r + '" x="140" y="' + y + '"></text><text class="mlb" x="175" y="' + y + '">+' + R.bonus + '</text>';
+    });
+    return h + '</g></g>';
+  }
+
+  /* ---------- câmera do mapa: a roda do mouse aproxima onde o cursor está, arrastar move, duplo clique volta ---------- */
+  var cam = { x: 0, y: 0, k: 1 }, drag = null;
+  function applyCam() {
+    var svg = $('board'); if (!svg) return;
+    var fw = MAPW, fh = MAPH + 7, w = fw / cam.k, h = fh / cam.k;
+    cam.x = Math.max(0, Math.min(fw - w, cam.x)); cam.y = Math.max(0, Math.min(fh - h, cam.y));
+    svg.setAttribute('viewBox', cam.x.toFixed(2) + ' ' + cam.y.toFixed(2) + ' ' + w.toFixed(2) + ' ' + h.toFixed(2));
+    svg.classList.toggle('zoomed', cam.k > 1.01);
+    var z = $('btnZoomOut'); if (z) z.hidden = cam.k <= 1.01;
+  }
+  function svgPoint(svg, cx, cy) { var p = svg.createSVGPoint(); p.x = cx; p.y = cy; return p.matrixTransform(svg.getScreenCTM().inverse()); }
+  function zoomAt(cx, cy, factor) {
+    var svg = $('board'); if (!svg) return;
+    var p = svgPoint(svg, cx, cy), k = Math.max(1, Math.min(5, cam.k * factor));
+    cam.x = p.x - (p.x - cam.x) * (cam.k / k); cam.y = p.y - (p.y - cam.y) * (cam.k / k); cam.k = k;
+    applyCam();
   }
 
   /* ---------- telas ---------- */
@@ -657,6 +677,7 @@
   function renderLobby() {
     ui.view = 'lobby'; closeSheetIf('over');
     var me = mySeat(), n = E.active(S).length, hostSeat = S.seats.find(function (x) { return x && x.pid === S.host; });
+    var mode = E.MODES[S.opts && S.opts.mode] ? S.opts.mode : 'rapida', M = E.MODES[mode];
     var wa = 'https://wa.me/?text=' + encodeURIComponent('Bora jogar Domínio Treta? Abre no computador e entra na minha sala: ' + shareLink());
     var h = '<section class="stack home"><div class="card stack"><span class="label">Sala</span><div class="code">' + esc(CODE) + '</div>' +
       '<p class="hint">Mande o link pra galera. Quem abrir já cai nesta sala.</p>' +
@@ -670,9 +691,11 @@
     if (me < 0 && n < 4) h += '<input id="nameIn" class="field" maxlength="12" autocomplete="off" placeholder="Seu nome"><button class="btn pri" data-act="join">Entrar na sala</button>';
     else if (me < 0) h += '<p class="hint">A sala lotou. Peça pra alguém abrir outra.</p>';
     if (me >= 0 && isHost()) {
-      h += '<p class="hint">O mapa tem 29 territórios, sorteados entre quem estiver na sala. Cada um recebe um objetivo secreto.</p>' +
+      h += '<span class="label">Tipo de partida</span><div class="seg">' + Object.keys(E.MODES).map(function (m) {
+        return '<button data-act="modo" data-v="' + m + '" aria-pressed="' + (m === mode) + '">' + E.MODES[m].n + '</button>'; }).join('') + '</div>' +
+        '<p class="hint">' + M.hint + '</p>' +
         '<button class="btn pri" data-act="start"' + (n < 2 ? ' disabled' : '') + '>' + (n < 2 ? 'Esperando mais alguém entrar' : 'Começar partida') + '</button>';
-    } else if (me >= 0) h += '<p class="hint">Esperando ' + esc(hostSeat ? hostSeat.name : 'o anfitrião') + ' começar a partida.</p>';
+    } else if (me >= 0) h += '<p class="hint"><b>Partida ' + M.n + '.</b> ' + M.hint + '</p><p class="hint">Esperando ' + esc(hostSeat ? hostSeat.name : 'o anfitrião') + ' começar a partida.</p>';
     h += '<button class="btn sm" data-act="leave">Sair da sala</button></div></section>';
     keepInput(function () { view.innerHTML = h; });
   }
@@ -680,14 +703,16 @@
   function renderGame() {
     if (ui.view !== 'game') {
       ui.view = 'game'; tEl = {}; lbEl = {}; shownO = {}; shownA = {};
-      if (!GEO) buildGeo();
-      view.innerHTML = '<section class="game"><div class="boardwrap"><svg id="board" class="map" viewBox="0 0 ' + MAPW.toFixed(1) + ' ' + (MAPH + 2.8).toFixed(1) + '" role="img" aria-label="Mapa">' + mapSVG() + '</svg></div>' +
+      view.innerHTML = '<section class="game"><div class="boardwrap"><svg id="board" class="map" viewBox="0 0 ' + MAPW + ' ' + (MAPH + 7) + '" role="img" aria-label="Mapa-múndi">' + mapSVG() + '</svg>' +
+        '<div class="maptools"><button class="chip" id="btnZoomOut" data-act="zoomout" hidden>Ver o mapa todo</button><button class="chip" data-act="zoomin" aria-label="Aproximar" title="Aproximar (ou use a roda do mouse)">＋</button>' +
+        '<button class="chip" id="btnMode" data-act="mode"></button></div></div>' +
         '<div class="dock"><div class="players" id="players"></div>' +
-        '<div class="panel"><div class="timer" id="timer" hidden></div><div class="status" id="status"></div><div class="ctrl" id="ctrl"></div><div class="hand" id="hand"></div>' +
+        '<div class="panel"><div class="trow"><div class="timer" id="timer" hidden></div><span class="roundpill" id="rpill" hidden></span></div><div class="status" id="status"></div><div class="phase" id="phase"></div><div class="ctrl" id="ctrl"></div><div class="hand" id="hand"></div>' +
         '<div class="react" id="react"><button id="btnVoice" class="voice off" data-act="voice" aria-label="Entrar na voz">🎙️</button>' + EMOJIS.map(function (e) { return '<button data-act="fx" data-e="' + e + '" aria-label="Mandar ' + e + '">' + e + '</button>'; }).join('') +
         '<button id="btnChat" class="chatbtn" data-act="chat" aria-label="Abrir o chat">💬</button></div></div>' +
         '<aside class="side" id="side"><span class="label">Chat da mesa</span><div class="chatlog" id="sideLog"></div>' +
         '<div class="row"><input id="sideIn" class="field grow" maxlength="80" autocomplete="off" enterkeyhint="send" placeholder="Fala aí"><button class="btn pri" data-act="say" data-in="sideIn">Enviar</button></div></aside></div></section>';
+      applyCam();
       view.querySelectorAll('.t').forEach(function (g) { tEl[g.dataset.t] = g; });
       view.querySelectorAll('.lb').forEach(function (g) { lbEl[g.dataset.t] = g; });
       chatList();
@@ -696,27 +721,40 @@
     $('react').hidden = mySeat() < 0;
     updChatBtn();
     var vb = $('btnVoice'); if (vb) { vb.className = 'voice ' + voice.state; vb.textContent = voice.state === 'muted' ? '🔇' : '🎙️'; }
+    var hv = ui.hover; ui.hover = undefined; if (hv !== undefined && hv !== null) hover(hv);
     updPlayers(); updMap(); updCtrl(); updHand(); updStatus(); updOver();
     // objetivo secreto aparece sozinho uma vez, no começo de cada partida
-    if (S.phase === 'play' && mySeat() >= 0 && store.get('dom_gid') !== String(S.gid)) { store.set('dom_gid', String(S.gid)); objSheet(); }
+    if (S.phase === 'play' && mySeat() >= 0 && store.get('dom_gid' + SFX) !== String(S.gid)) { store.set('dom_gid' + SFX, String(S.gid)); objSheet(); }
   }
 
   function updPlayers() {
     var h = '';
     E.active(S).forEach(function (k) {
       var n = E.count(S, k), dead = n === 0;
-      h += '<div class="pl' + (S.turn === k && S.phase === 'play' ? ' on' : '') + (dead ? ' dead' : '') + (S.seats[k].pid === ME ? ' me' : '') + '"><span class="dot" style="background:' + COLORS[k] + '"></span><b>' +
-        esc(seatName(k)) + '</b><i>' + (inVoice(k) ? '🎙️ ' : '') +
-        (dead ? '💀 fora' : '🚩' + n + ' 👥' + E.armies(S, k) + ' 🃏' + S.hands[k].length) + '</i></div>';
+      h += '<div class="pl' + (S.turn === k && S.phase === 'play' ? ' on' : '') + (dead ? ' dead' : '') + (S.seats[k].pid === ME ? ' me' : '') + '"><span class="dot" style="background:' + COLORS[k] + '"></span><div class="who"><div><b>' +
+        esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">você</span>' : '') + '</div><i title="territórios · tropas · cartas · reforço na próxima vez · pontos (valem se as rodadas acabarem)">' + (inVoice(k) ? '🎙️ ' : '') +
+        (dead ? '💀 fora' : (S.away && S.away[k] ? '💤 ' : '') + '🚩' + n + ' 👥' + E.armies(S, k) + ' 🃏' + S.hands[k].length + ' <u>+' + E.income(S, k) + '</u>' + (S.cap ? ' ⭐' + E.score(S, k) : '')) + '</i></div></div>';
     });
     $('players').innerHTML = h;
   }
 
   function updMap() {
-    var me = mySeat(), mine = myTurn(), svg = $('board'), arrow = $('arrow'), top = [], choosing = mine && ui.from !== null;
+    var me = mySeat(), mine = myTurn(), svg = $('board'), arrow = $('arrow'), top = [], choosing = mine && ui.from !== null, byOwner = ui.mode === 'dono';
+    $('btnMode').textContent = byOwner ? 'Ver por continente' : 'Ver por dono';
+    svg.classList.toggle('caps', (E.cfg(S).capBonus || 0) > 0);   // estrela nas capitais só quando a partida usa capitais
+    svg.querySelectorAll('.mlp').forEach(function (el) {   // quantos territórios do continente são meus
+      var r = el.dataset.r, tot = 0, own = 0;
+      E.T.forEach(function (t) { if (t.r === r) { tot++; if (S.terr[t.id].o === me) own++; } });
+      el.textContent = me < 0 ? '' : own + '/' + tot; el.classList.toggle('full', me >= 0 && own === tot);
+    });
     E.T.forEach(function (t) {
       var g = tEl[t.id], lb = lbEl[t.id], x = S.terr[t.id], i = t.id, can = false, tgt = false;
-      g.querySelector('.fillp').style.fill = COLORS[x.o];
+      g.querySelector('.fillp').style.fill = byOwner ? COLORS[x.o] : tint(E.REGIONS[t.r].color, SHADE[i] - (t.r === 'F' ? 0.14 : 0));
+      // por continente: quem manda aparece só na ficha, que tem a cor do dono. Por dono: o país todo é do dono e a faixa lembra o continente.
+      var band = g.querySelector('.band');
+      band.style.display = byOwner ? '' : 'none';
+      band.style.stroke = E.REGIONS[t.r].color;
+      lb.querySelector('.badge').style.fill = COLORS[x.o];
       lb.querySelector('.num').textContent = x.a;
       if (mine && !busy) {
         if (S.step === 'reinforce') can = x.o === me;
@@ -731,45 +769,53 @@
       var sel = mine && ui.from === i, sel2 = mine && ui.to === i;
       g.classList.toggle('can', can); g.classList.toggle('tgt', tgt && !sel2);
       g.classList.toggle('sel', sel); g.classList.toggle('sel2', sel2);
-      var dim = choosing && !can && !tgt && !sel && !sel2;
-      g.classList.toggle('dim', dim); lb.classList.toggle('dim', dim); lb.classList.toggle('can', can);
+      var dim = (choosing || (mine && S.step === 'reinforce')) && !can && !tgt && !sel && !sel2;
+      lb.classList.toggle('new', mine && S.step === 'reinforce' && !!(S.placed && S.placed[i]));
+      g.classList.toggle('dim', dim); lb.classList.toggle('dim', dim); lb.classList.toggle('can', can); lb.classList.toggle('tgt', tgt && !sel2);
       if (shownO[i] !== undefined && shownO[i] !== x.o) { g.classList.remove('flip'); g.getBoundingClientRect(); g.classList.add('flip'); }
       if (shownA[i] !== undefined && shownA[i] !== x.a) { lb.classList.remove('bump'); lb.getBoundingClientRect(); lb.classList.add('bump'); }
       shownO[i] = x.o; shownA[i] = x.a;
       if (sel || sel2) top.push(g);
     });
-    top.forEach(function (g) { svg.insertBefore(g, arrow); });
+    top.forEach(function (g) { svg.querySelector('#arrow').parentNode.insertBefore(g, arrow); });
+    svg.querySelectorAll('.bridge').forEach(function (b) {   // escolheu um território: as rotas pelo mar que saem dele acendem
+      b.classList.toggle('on', choosing && (+b.dataset.a === ui.from || +b.dataset.b === ui.from));
+    });
     if (mine && ui.from !== null && ui.to !== null) {
       var p = GEO[ui.from], q = GEO[ui.to];
-      arrow.setAttribute('x1', p.x); arrow.setAttribute('y1', p.y - 1.6); arrow.setAttribute('x2', q.x); arrow.setAttribute('y2', q.y - 1.6);
+      arrow.setAttribute('x1', p.x); arrow.setAttribute('y1', p.y); arrow.setAttribute('x2', q.x); arrow.setAttribute('y2', q.y);
       arrow.setAttribute('visibility', 'visible');
     } else arrow.setAttribute('visibility', 'hidden');
   }
 
-  function legend() {
-    return '<div class="legend">' + Object.keys(E.REGIONS).map(function (r) {
-      var R = E.REGIONS[r]; return '<span style="background:' + R.color + '"><b>+' + R.bonus + '</b> ' + R.n.split(' ').pop() + '</span>';
-    }).join('') + '</div>';
-  }
   function stepper(act, label) {
     return '<div class="stp"><button class="btn sm" data-act="minus" aria-label="Menos">−</button><b>' + ui.amount + '</b><button class="btn sm" data-act="plus" aria-label="Mais">+</button></div>' +
       '<button class="btn sm pri grow" data-act="' + act + '">' + label + '</button>';
   }
   function updCtrl() {
-    var el = $('ctrl'), h;
-    if (S.phase !== 'play' || !myTurn()) h = legend();
+    var el = $('ctrl'), ph = $('phase'), h, fwd = '', mine = S.phase === 'play' && myTurn(), any = S.placed && Object.keys(S.placed).some(function (i) { return S.placed[i] > 0; });
+    if (S.phase === 'over') h = '<button class="btn sm pri grow" data-act="results">Ver resultado</button>';
+    else if (!mine) h = '<span class="hint">Passe o mouse num território pra ver o nome, o dono, as tropas e os vizinhos.</span>';
     else if (S.step === 'reinforce') {
-      h = '<div class="pool"><b>' + S.pool + '</b><span>' + (S.pool === 1 ? 'tropa' : 'tropas') + '<br>pra colocar</span></div><div class="seg per" title="Quantas tropas entram a cada clique no mapa">' +
-        [[1, '+1'], [5, '+5'], [0, 'Tudo']].map(function (o) { return '<button data-act="per" data-v="' + o[0] + '" aria-pressed="' + (ui.per === o[0]) + '">' + o[1] + '</button>'; }).join('') + '</div>';
+      if (S.pool > 0) h = '<div class="pool"><b>' + S.pool + '</b><span>' + (S.pool === 1 ? 'tropa' : 'tropas') + '<br>pra colocar</span></div><div class="seg per" title="Quantas tropas entram a cada clique no mapa">' +
+        [[1, '+1'], [5, '+5'], [0, 'Tudo']].map(function (o) { return '<button data-act="per" data-v="' + o[0] + '" aria-pressed="' + (ui.per === o[0]) + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+        (any ? '<button class="btn sm" data-act="undo" title="Tira de volta tudo o que você colocou nesta vez (ou clique com o botão direito num território)">↩</button>' : '');
+      else h = '<button class="btn sm" data-act="undo">↩ Desfazer</button><button class="btn sm pri grow" data-act="confirm">' + (E.firstRound(S) ? 'Confirmar e passar a vez' : 'Confirmar reforço') + '</button>';
     } else if (S.step === 'attack') {
       if (S.pending) h = stepper('adv', ui.amount ? 'Levar mais ' + ui.amount + ' pra ' + esc(E.T[S.pending.to].n) : 'Ficar só com 1 lá');
       else if (ui.from !== null && ui.to !== null) h = '<button class="btn sm pri grow" data-act="atk">Atacar</button><button class="btn sm dark grow" data-act="atkall" title="Repete o ataque até conquistar ou sobrar 1 tropa">Até o fim</button><button class="btn sm" data-act="unsel" aria-label="Desmarcar">✕</button>';
-      else h = '<button class="btn sm grow" data-act="tomove">Encerrar ataques</button><button class="btn sm grow" data-act="pass">Passar a vez</button>';
+      else h = '<span class="hint">' + (ui.from === null ? 'Escolha no mapa de onde sai o ataque.' : 'Agora o alvo: um vizinho inimigo destacado.') + '</span>';
+      if (!S.pending) fwd = '<button class="btn sm" data-act="tomove">Encerrar ataques ›</button>';
     } else {
       if (ui.from !== null && ui.to !== null) h = stepper('fort', 'Mover') + '<button class="btn sm" data-act="unsel" aria-label="Desmarcar">✕</button>';
-      else h = '<button class="btn sm pri grow" data-act="pass">Passar a vez</button>';
+      else h = '<span class="hint">' + (ui.from === null ? 'Opcional: escolha de onde saem as tropas.' : 'Agora o destino: um vizinho seu destacado.') + '</span>';
+      fwd = '<button class="btn sm pri" data-act="pass">Passar a vez ›</button>';
     }
     el.innerHTML = h;
+    // faixa das fases: todo mundo vê em que parte da vez o jogador está; o botão de avançar mora aqui, longe do "Atacar"
+    var steps = [['reinforce', 'Reforço'], ['attack', 'Ataque'], ['move', 'Mover']], p = '';
+    if (S.phase === 'play') steps.forEach(function (x, n) { p += '<span class="' + (S.step === x[0] ? 'on' : '') + (E.firstRound(S) && n ? ' off' : '') + '">' + x[1] + '</span>'; });
+    ph.innerHTML = '<div class="steps" style="--tc:' + COLORS[S.turn] + '">' + p + '</div>' + fwd;
   }
 
   function updHand() {
@@ -786,13 +832,14 @@
 
   function terrInfo(i) {
     var t = E.T[i], x = S.terr[i], R = E.REGIONS[t.r];
-    return t.n + ' · ' + R.n + ' (+' + R.bonus + ') · ' + seatName(x.o) + ', ' + x.a + (x.a === 1 ? ' tropa' : ' tropas');
+    var cb = E.cfg(S).capBonus || 0;
+    return t.n + ' · ' + R.n + ' (+' + R.bonus + ') · ' + seatName(x.o) + ', ' + x.a + (x.a === 1 ? ' tropa' : ' tropas') + (t.cap && cb ? ' · capital ' + t.cap + ': +' + cb + ' por turno' : '');
   }
   function updStatus() {
     var me = mySeat(), el = $('status'), t, sub = S.log[0] || '', btn = '';
     if (S.phase === 'over') t = seatName(S.winner) + ' venceu!';
     else if (S.turn === me) {
-      if (S.step === 'reinforce') { t = 'Reforço: clique nos seus territórios.'; if (E.firstRound(S)) sub = 'Primeira rodada: todo mundo só reforça, ninguém ataca.'; }
+      if (S.step === 'reinforce') { t = S.pool ? 'Reforço: clique nos seus territórios.' : 'Tudo colocado. Confirma?'; if (!S.pool) sub = 'Dá pra desfazer antes de confirmar.' + (E.canTrade(S, me) ? ' Você ainda pode trocar cartas.' : ''); if (E.firstRound(S)) sub = 'Primeira rodada: todo mundo só reforça, ninguém ataca.'; }
       else if (S.step === 'attack') {
         if (S.pending) t = 'Você tomou ' + E.T[S.pending.to].n + '!';
         else if (ui.from === null) t = 'Ataque: clique num território seu.';
@@ -804,12 +851,20 @@
         else t = 'De ' + E.T[ui.from].n + ' pra ' + E.T[ui.to].n;
       }
     } else {
-      t = 'Vez de ' + seatName(S.turn) + '.';
+      t = 'Vez de ' + seatName(S.turn) + ': ' + (S.step === 'reinforce' ? 'reforçando' + (S.pool ? ' (' + S.pool + ' pra colocar)' : '') : S.step === 'attack' ? 'atacando' : 'remanejando') + '.';
       if (me >= 0 && E.count(S, me) === 0) sub = 'Você caiu. Agora é torcer e zoar.';
       if (me < 0) btn = '<button class="btn sm" data-act="room">Sou jogador</button>';
     }
     if (ui.info !== null && S.phase === 'play') sub = terrInfo(ui.info);
     if (offline) sub = 'Sem conexão. Tentando de novo.';
+    var rp = $('rpill');
+    if (rp) {
+      var last = S.cap && S.round >= S.cap;
+      rp.hidden = S.phase !== 'play';
+      rp.className = 'roundpill' + (last ? ' last' : '');
+      rp.title = S.cap ? 'Se ninguém cumprir o objetivo até o fim da rodada ' + S.cap + ', vence quem tiver mais pontos' : 'Partida sem teto de rodadas';
+      rp.textContent = last ? 'Última rodada' : 'Rodada ' + (S.round || 1) + (S.cap ? ' de ' + S.cap : '');
+    }
     el.innerHTML = '<div class="txt"><strong></strong><span></span></div>' + btn;
     el.querySelector('strong').textContent = t; el.querySelector('span').textContent = sub;
   }
@@ -834,9 +889,15 @@
     var mine = S.winner === mySeat();
     confetti();
     var h = '<div class="big">🏆</div><h2>' + esc(seatName(S.winner)) + ' venceu!</h2>' +
-      '<p>' + (S.why === 'last' ? 'Ficou sozinho no mapa.' : 'Cumpriu o objetivo secreto.') + ' ' + (mine ? 'Pode se gabar no grupo.' : 'A revanche existe pra isso.') + '</p>' +
-      '<span class="label">Os objetivos secretos</span><div class="clist">';
-    E.active(S).forEach(function (k) { h += '<div><span class="dot sm" style="background:' + COLORS[k] + '"></span><span><b>' + esc(seatName(k)) + '.</b> ' + esc(E.objText(S, S.obj[k])) + '</span></div>'; });
+      '<p>' + (S.why === 'last' ? 'Ficou sozinho no mapa.' : S.why === 'cap' ? 'Acabaram as rodadas e ninguém cumpriu o objetivo. Venceu por pontos.' : 'Cumpriu o objetivo secreto.') + ' ' + (mine ? 'Pode se gabar no grupo.' : 'A revanche existe pra isso.') + '</p>';
+    if (S.why === 'cap' && S.scores) {
+      h += '<span class="label">Pontos: 1 por território, mais o bônus de cada continente inteiro</span><div class="seats">';
+      E.active(S).slice().sort(function (a, b) { return S.scores[b] - S.scores[a]; }).forEach(function (k) {
+        h += '<div class="seat"><span class="dot" style="background:' + COLORS[k] + '"></span>' + esc(seatName(k)) + '<small>' + S.scores[k] + ' pontos</small></div>'; });
+      h += '</div>';
+    }
+    h += '<span class="label">Os objetivos secretos</span><div class="clist">';
+    E.active(S).forEach(function (k) { h += '<div><span class="dot sm" style="background:' + COLORS[k] + '"></span><span><b>' + esc(seatName(k)) + '.</b> ' + esc(E.objText(S, S.obj[k], k)) + '</span></div>'; });
     openSheet('over', h + '</div>' + podioHTML() + placarHTML() +
       (isHost() ? '<button class="btn pri" data-act="rematch">Revanche</button>' : '<p class="hint">Só o anfitrião chama a revanche.</p>') +
       '<button class="btn" data-act="close">Ver o mapa</button>');
@@ -844,8 +905,13 @@
 
   function objSheet() {
     var me = mySeat(); if (me < 0 || !S || !S.obj || !S.obj[me]) return;
-    openSheet('obj', '<div class="big">🎯</div><h2>Seu objetivo secreto</h2><p>' + esc(E.objText(S, S.obj[me])) + '</p>' +
+    if (S.phase === 'play' && E.count(S, me) === 0) {
+      return openSheet('obj', '<div class="big">💀</div><h2>Você caiu</h2><p>Seu objetivo era: ' + esc(E.objText(S, S.obj[me], me)) + '</p>' +
+        '<p class="hint">Agora é torcer, zoar no chat e esperar a revanche.</p><button class="btn pri" data-act="close">Entendi</button>');
+    }
+    openSheet('obj', '<div class="big">🎯</div><h2>Seu objetivo secreto</h2><p>' + esc(E.objText(S, S.obj[me], me)) + '</p>' +
       '<p class="hint">' + esc(E.objProgress(S, me)) + '</p><p class="hint">Só você vê isto. Cumpriu, venceu na hora.</p>' +
+      (S.cap ? '<p class="hint"><b>Partida rápida:</b> se ninguém cumprir o objetivo até o fim da rodada ' + S.cap + ', vence quem tiver mais pontos. Cada território vale 1 e cada continente inteiro vale o bônus dele. Você tem ' + E.score(S, me) + ' agora.</p>' : '') +
       '<button class="btn pri" data-act="close">Entendi</button>');
   }
 
@@ -853,7 +919,7 @@
   /* Toda jogada passa por aqui: só vale se ainda for a minha vez quando a gravação acontecer. */
   function act(fn) {
     var me = mySeat();
-    return commit(function (s) { if (s.phase !== 'play' || s.turn !== me) return false; if (fn(s) === false) return false; });
+    return commit(function (s) { if (s.phase !== 'play' || s.turn !== me) return false; if (fn(s) === false) return false; if (s.away) s.away[me] = 0; });
   }
   function showInfo(i) {
     ui.info = i; clearTimeout(ui.infoT);
@@ -867,7 +933,7 @@
     if (S.step === 'reinforce') {
       if (x.o !== me) { toast('Reforço só entra em território seu.'); return showInfo(i); }
       var n = ui.per === 0 ? S.pool : Math.min(ui.per, S.pool);
-      return act(function (s) { return E.place(s, i, n, Math.random); });
+      return act(function (s) { return E.place(s, i, n, Math.random, true); });
     }
     if (S.step === 'attack') {
       if (S.pending) return;
@@ -949,29 +1015,62 @@
       '<input class="field" id="linkOut" readonly value="' + esc(shareLink()) + '"><button class="btn pri" data-act="copy">Copiar link</button>';
     if (S.phase !== 'lobby' && mySeat() < 0) {
       h += '<span class="label">Trocou de aparelho? Assuma seu lugar</span>';
-      E.active(S).forEach(function (k) { h += '<button class="btn" data-act="claim" data-k="' + k + '"><span class="dot" style="background:' + COLORS[k] + '"></span>Sou ' + esc(seatName(k)) + '</button>'; });
+      E.active(S).forEach(function (k) { h += '<button class="btn" data-act="claimask" data-k="' + k + '"><span class="dot" style="background:' + COLORS[k] + '"></span>Sou ' + esc(seatName(k)) + '</button>'; });
     }
     openSheet('room', h + '<button class="btn sm" data-act="leave">Sair da sala</button><button class="btn" data-act="close">Fechar</button>');
   }
 
+  /* Regras com desenho: cada parte mais visual ganha uma figurinha feita com as mesmas peças do jogo. */
+  function figDice(ad, dd) {
+    var row = function (dice, other, color, atk) {
+      var h = '';
+      for (var i = 0; i < 3; i++) {
+        if (dice[i] === undefined) { h += '<span></span>'; continue; }
+        var lost = other[i] !== undefined && (atk ? dice[i] <= other[i] : dice[i] < other[i]);
+        h += '<span class="mini still' + (lost ? ' lost' : '') + '" style="background:' + color + '">' + pips(dice[i]) + '</span>';
+      }
+      return h;
+    };
+    return '<div class="bp-d"><em>ataque</em>' + row(ad, dd, COLORS[0], true) + '<em>defesa</em>' + row(dd, ad, COLORS[3], false) + '</div>';
+  }
+  function chipN(n, k) { return '<span class="tk" style="background:' + COLORS[k] + '">' + n + '</span>'; }
   function rulesSheet() {
+    var C = E.CARDS, cd = function (x) { return '<span class="cd">' + C[x].e + '</span>'; };
     var h = '<h2>Como joga</h2><div class="rules">' +
       '<p><b>Objetivo.</b> Cada um recebe um objetivo secreto. Quem cumprir o seu primeiro vence na hora. Ficar sozinho no mapa também vale.</p>' +
-      '<p><b>Sua vez tem 3 partes.</b> Reforço, ataque e remanejamento, nessa ordem.</p>' +
-      '<p><b>Reforço.</b> Você ganha metade dos seus territórios em tropas, no mínimo 3. Dominar uma região inteira dá bônus todo turno. Clique nos seus territórios pra colocar.</p>' +
-      '<p><b>Ataque.</b> Só se ataca vizinho, e precisa de 2 tropas ou mais. O ataque joga até 3 dados (sempre uma tropa fica em casa), a defesa até 3. Compara o maior com o maior, depois o segundo, depois o terceiro. Empate é da defesa. Quem perde tira uma tropa.</p>' +
-      '<p><b>Conquista.</b> Zerou o território inimigo, ele é seu. Uma tropa entra na hora e dá pra levar até 3 no total.</p>' +
-      '<p><b>Remanejamento.</b> No fim da vez, mova tropas entre territórios seus que sejam vizinhos. Cada tropa só anda uma vez.</p>' +
+      '<p><b>Sua vez tem 3 partes,</b> nessa ordem: reforço, ataque e remanejamento.</p>' +
+      '<div class="fig steps"><span>1. Reforço</span><i>→</i><span>2. Ataque</span><i>→</i><span>3. Remanejar</span></div>' +
+
+      '<p><b>Reforço.</b> Você ganha metade dos seus territórios em tropas, no mínimo 3. Dominar um continente inteiro dá bônus todo turno. Clique nos seus territórios pra colocar.</p>' +
+      '<div class="fig"><span class="eq">10 territórios</span><i>÷ 2 =</i>' + chipN(5, 0) + '<i>+ continente inteiro</i>' + chipN('+3', 0) + '</div>' +
+
+      '<p><b>Ataque.</b> Só se ataca vizinho, por terra ou pela rota tracejada do mar. Precisa de 2 tropas ou mais, porque uma sempre fica em casa. O ataque joga até 3 dados, a defesa até 3.</p>' +
+      '<p>Compara o maior dado com o maior, depois o segundo com o segundo. <b>Empate é da defesa.</b> Quem perde a comparação tira uma tropa.</p>' +
+      '<div class="fig col">' + figDice([6, 4, 2], [5, 4]) + '<span class="cap">6 ganha de 5: a defesa perde 1. 4 empata com 4: o ataque perde 1. O terceiro dado ficou sem par.</span></div>' +
+
+      '<p><b>Conquista.</b> Zerou as tropas do inimigo, o território é seu. Uma tropa entra na hora e dá pra levar até 3 no total.</p>' +
+      '<div class="fig">' + chipN(5, 0) + '<i>ataca</i>' + chipN(1, 3) + '<i>→ vira</i>' + chipN(2, 0) + chipN(3, 0) + '</div>' +
+
+      '<p><b>Remanejamento.</b> No fim da vez, mova tropas entre territórios seus que sejam vizinhos. Cada tropa só anda uma vez por turno.</p>' +
+      '<div class="fig">' + chipN(6, 0) + '<i>→ manda 4 →</i>' + chipN(1, 0) + '<i>fica</i>' + chipN(2, 0) + chipN(5, 0) + '</div>' +
+
+      '<p><b>Cartas.</b> Conquistou pelo menos um território na vez, ganha uma carta. Três iguais ou três diferentes viram tropas na hora do reforço. O coringa vale por qualquer uma. Com 5 na mão, a troca é automática.</p>' +
+      '<div class="fig col"><div class="trio">' + cd('a') + cd('a') + cd('a') + '<i>ou</i>' + cd('a') + cd('b') + cd('c') + '<i>ou</i>' + cd('a') + cd('w') + cd('a') + '</div>' +
+      '<span class="cap">Cada troca vale mais que a anterior: 4, 6, 8, 10, 12, 15 e daí de 5 em 5.</span></div>' +
+
+      (Object.keys(E.MODES).some(function (m) { return E.MODES[m].capBonus > 0; }) ? '<p><b>Capitais.</b> Cada continente tem uma capital, marcada com estrela no mapa: ' + E.T.filter(function (t) { return t.cap; }).map(function (t) { return t.cap + ' (' + t.n + ')'; }).join(', ') + '. Quem controla o território da capital ganha 1 tropa a mais por turno.</p>' : '') +
       '<p><b>Primeira rodada.</b> Todo mundo só reforça. Ninguém ataca ainda.</p>' +
-      '<p><b>Cartas.</b> Conquistou pelo menos um território na vez, ganha uma carta. Três iguais ou três diferentes viram tropas na hora do reforço: 4, depois 6, 8, 10, 12, 15 e daí de 5 em 5. O coringa vale por qualquer uma. Com 5 cartas na mão, a troca é automática.</p></div>' +
-      '<span class="label">As regiões e o bônus</span><div class="clist">';
-    Object.keys(E.REGIONS).forEach(function (r) { var R = E.REGIONS[r]; h += '<div><span class="dot sm" style="background:' + R.color + '"></span><span><b>' + R.n + '.</b> +' + R.bonus + ' tropas por turno pra quem dominar inteira.</span></div>'; });
-    h += '</div><span class="label">As cartas</span><div class="clist">';
-    Object.keys(E.CARDS).forEach(function (c) { var K = E.CARDS[c]; h += '<div><span>' + K.e + '</span><span><b>' + K.n + '.</b> ' + (c === 'w' ? 'Vale por qualquer uma das outras.' : 'Um dos três naipes.') + '</span></div>'; });
+      '<p><b>Tipo de partida.</b> ' + Object.keys(E.MODES).map(function (m) { return '<b>' + E.MODES[m].n + ':</b> ' + E.MODES[m].hint; }).join(' ') + ' Na partida com teto, se as rodadas acabarem sem ninguém cumprir o objetivo, vence quem tiver mais pontos: 1 por território, mais o bônus de cada continente inteiro.</p></div>' +
+      '<span class="label">Os continentes e o bônus</span><div class="clist">';
+    Object.keys(E.REGIONS).forEach(function (r) { var R = E.REGIONS[r]; h += '<div><span class="dot sm" style="background:' + R.color + '"></span><span><b>' + R.n + '.</b> +' + R.bonus + ' tropas por turno pra quem dominar inteiro.</span></div>'; });
     openSheet('rules', h + '</div><button class="btn" data-act="close">Entendi</button>');
   }
 
-  function openSheet(kind, html) { ui.sheet = kind; $('sheetBox').innerHTML = html; $('sheet').hidden = false; }
+  function openSheet(kind, html) {
+    ui.sheet = kind; $('sheetBox').innerHTML = html; $('sheet').hidden = false;
+    var f = $('sheetBox').querySelector(kind === 'chat' ? '#chatIn' : '.btn.pri:not([disabled]),[data-act=close]');
+    if (f) { try { f.focus({ preventScroll: true }); } catch (e) {} }
+  }
   function closeSheet() { ui.sheet = null; $('sheet').hidden = true; }
   function closeSheetIf(kind) { if (ui.sheet === kind) closeSheet(); }
 
@@ -984,11 +1083,13 @@
 
   /* ---------- eventos ---------- */
   document.addEventListener('click', function (e) {
+    if (ui.dragged) { ui.dragged = false; return; }   // soltou depois de arrastar o mapa: não é clique
     var tg = e.target.closest && e.target.closest('svg [data-t]');
     if (tg && S && S.phase === 'play' && ui.view === 'game') return terrTap(+tg.dataset.t);
     if (e.target.id === 'sheet') { if (ui.sheet !== 'over') closeSheet(); return; }
     var b = e.target.closest && e.target.closest('[data-act]'); if (!b) return;
     var a = b.dataset.act;
+    if ((a === 'tomove' || a === 'pass' || a === 'adv') && Date.now() - (ui.guardAt || 0) < 700) return;   // clique em sequência não atravessa pra outro botão
     if (a === 'mute') { muted = !muted; store.set('ludo_mudo', muted ? '1' : '0'); b.textContent = muted ? '🔇' : '🔊'; if (!muted) { audio(); setTimeout(SND.card, 60); } }
     else if (a === 'rules') rulesSheet();
     else if (a === 'room') roomSheet();
@@ -1005,6 +1106,7 @@
         s.seats[k] = { pid: ME, name: name };
       }, 5);
     }
+    else if (a === 'modo') commit(function (s) { if (s.host !== ME || s.phase !== 'lobby' || !E.MODES[b.dataset.v]) return false; s.opts = s.opts || {}; s.opts.mode = b.dataset.v; }, 3);
     else if (a === 'start') commit(function (s) { if (s.host !== ME || s.phase !== 'lobby' || E.active(s).length < 2) return false; E.newGame(s, Math.random); }, 2);
     else if (a === 'rematch') { closeSheet(); commit(function (s) { if (s.host !== ME || s.phase !== 'over') return false; s.phase = 'lobby'; }); }
     else if (a === 'fx') sendFx(b.dataset.e);
@@ -1012,8 +1114,13 @@
     else if (a === 'chat') chatSheet();
     else if (a === 'say') chatSend(b.dataset.in);
     else if (a === 'obj') objSheet();
+    else if (a === 'zoomin') { var bw = $('board').getBoundingClientRect(); zoomAt(bw.left + bw.width / 2, bw.top + bw.height / 2, 1.6); }
+    else if (a === 'zoomout') { cam.k = 1; cam.x = 0; cam.y = 0; applyCam(); }
+    else if (a === 'mode') { ui.mode = ui.mode === 'dono' ? 'cont' : 'dono'; store.set('dom_mode', ui.mode); updMap(); }
     else if (a === 'trade') act(function (s) { return E.trade(s); });
     else if (a === 'per') { ui.per = +b.dataset.v; updCtrl(); }
+    else if (a === 'undo') act(function (s) { return E.unplace(s, -1); });
+    else if (a === 'confirm') act(function (s) { return E.confirm(s, Math.random); });
     else if (a === 'atk') doAttack(false);
     else if (a === 'atkall') doAttack(true);
     else if (a === 'unsel') { ui.from = null; ui.to = null; render(); }
@@ -1031,19 +1138,82 @@
       var f = ui.from, t = ui.to, m = ui.amount;
       if (f !== null && t !== null) act(function (s) { return E.fortify(s, f, t, m); }).then(function (ok) { if (ok) { ui.from = null; ui.to = null; render(); } });
     }
+    else if (a === 'results') { ui.overSeen = false; updOver(); }
+    else if (a === 'claimask') {
+      var ck = +b.dataset.k;
+      openSheet('room', '<h2>Assumir o lugar de ' + esc(seatName(ck)) + '?</h2><p>Use isto só se você é essa pessoa e trocou de computador. Quem assume o lugar passa a ver o objetivo secreto dela.</p>' +
+        '<button class="btn pri" data-act="claim" data-k="' + ck + '">Sim, sou eu</button><button class="btn" data-act="close">Cancelar</button>');
+    }
     else if (a === 'claim') {
       var k = +b.dataset.k; closeSheet();
       commit(function (s) { if (!s.seats[k] || s.seats.some(function (x) { return x && x.pid === ME; })) return false; if (s.host === s.seats[k].pid) s.host = ME; s.seats[k].pid = ME; }, 2);
     }
   });
+  document.addEventListener('contextmenu', function (e) {
+    var tg = e.target.closest && e.target.closest('svg [data-t]');
+    if (!tg || !S || !myTurn() || S.step !== 'reinforce') return;
+    e.preventDefault();
+    var i = +tg.dataset.t, n = ui.per === 0 ? 99 : ui.per;
+    if (S.placed && S.placed[i]) act(function (s) { return E.unplace(s, i, n); }); else toast('Só dá pra tirar o que você colocou nesta vez.');
+  });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') { if (ui.sheet && ui.sheet !== 'over') closeSheet(); else if (ui.from !== null) { ui.from = null; ui.to = null; if (S && ui.view === 'game') render(); } return; }
+    if (e.key === 'Escape') { if (ui.sheet && ui.sheet !== 'over') closeSheet(); else if (ui.from !== null && !(S && S.pending)) { ui.from = null; ui.to = null; if (S && ui.view === 'game') render(); } return; }
     if (e.key !== 'Enter') return;
     if (e.target.id === 'chatIn' || e.target.id === 'sideIn') return chatSend(e.target.id);
     if (e.target.id === 'codeIn') enterRoom(e.target.value);
     else if (e.target.id === 'nameIn') { var b = view.querySelector('[data-act="create"],[data-act="join"]'); if (b) b.click(); }
   });
   document.addEventListener('pointerdown', audio, { passive: true }); // o navegador só libera som depois de um clique
+  document.addEventListener('wheel', function (e) {
+    if (!e.target.closest || !e.target.closest('#board')) return;
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, Math.exp(-Math.max(-150, Math.min(150, e.deltaY)) * 0.002));   // proporcional ao giro: roda do mouse e trackpad dão o mesmo zoom
+  }, { passive: false });
+  document.addEventListener('pointerdown', function (e) {
+    var svg = e.target.closest && e.target.closest('#board');
+    if (svg && cam.k > 1.01 && e.button === 0) drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false };
+  });
+  document.addEventListener('pointermove', function (e) {
+    if (!drag) return;
+    var svg = $('board'); if (!svg) { drag = null; return; }
+    var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 10) return;
+    drag.moved = true; ui.dragged = true;
+    var a = svgPoint(svg, 0, 0), b = svgPoint(svg, 1, 1);   // quanto vale um pixel da tela no desenho
+    cam.x = drag.cx - dx * (b.x - a.x); cam.y = drag.cy - dy * (b.y - a.y);
+    applyCam();
+  });
+  document.addEventListener('pointerup', function () { if (drag && !drag.moved) ui.dragged = false; drag = null; });
+  document.addEventListener('dblclick', function (e) { if (e.target.closest && e.target.closest('#board') && !e.target.closest('[data-t]')) { cam.k = 1; cam.x = 0; cam.y = 0; applyCam(); } });
+  /* Passou o mouse num território: aparece o nome, o dono e as tropas. */
+  function hover(i) {
+    if (ui.hover === i) return; ui.hover = i;
+    var tip = $('tip'), sp = document.getElementById('spokes'); if (!sp) return;
+    if (i === null) { tip.hidden = true; sp.innerHTML = ''; return; }
+    var x = S.terr[i], g = GEO[i], h = '';
+    E.ADJ[i].forEach(function (j) {
+      var q = GEO[j], wrap = WORLD.links.some(function (l) { return l[2] && ((l[0] === i && l[1] === j) || (l[0] === j && l[1] === i)); });
+      if (wrap) h += '<line x1="' + g.x + '" y1="' + g.y + '" x2="' + (g.x < q.x ? -6 : MAPW + 6) + '" y2="' + g.y + '"/><line x1="' + q.x + '" y1="' + q.y + '" x2="' + (g.x < q.x ? MAPW + 6 : -6) + '" y2="' + q.y + '"/>';
+      else h += '<line x1="' + g.x + '" y1="' + g.y + '" x2="' + q.x + '" y2="' + q.y + '"/>';
+      h += '<circle cx="' + q.x + '" cy="' + q.y + '" r="13.5"/>';
+    });
+    sp.innerHTML = h;
+    tip.textContent = E.T[i].n;   // só o nome: dono e tropas já estão na ficha; o resto vai pra linha de status
+    tip.hidden = false;
+    if (ui.info === null) { var sp2 = document.querySelector('#status span'); if (sp2 && !offline) sp2.textContent = terrInfo(i); }
+    var m = $('board').getScreenCTM(), cx = m.e + g.x * m.a, cy = m.f + g.y * m.d, r = 12 * m.a, w = tip.offsetWidth, hh = tip.offsetHeight, best = null, bs = 1e9;
+    [[cx - w / 2, cy - r - hh - 6], [cx - w / 2, cy + r + 6], [cx + r + 6, cy - hh / 2], [cx - r - 6 - w, cy - hh / 2]].forEach(function (o) {
+      var n = 0;
+      GEO.forEach(function (q, j) { var px = m.e + q.x * m.a, py = m.f + q.y * m.d; if (j !== i && px > o[0] - r && px < o[0] + w + r && py > o[1] - r && py < o[1] + hh + r) n += E.ADJ[i].indexOf(j) >= 0 ? 4 : 1; });
+      if (o[0] < 4 || o[0] + w > window.innerWidth - 4 || o[1] < 4) n += 50;
+      if (n < bs) { bs = n; best = o; }
+    });
+    tip.style.left = best[0] + 'px'; tip.style.top = best[1] + 'px';
+  }
+  document.addEventListener('mousemove', function (e) {
+    var tg = e.target.closest && e.target.closest('svg [data-t]');
+    hover(tg && S && S.terr && ui.view === 'game' ? +tg.dataset.t : null);
+  });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && CODE && !busy) pull().catch(function () {}); });
 
   setInterval(function () {
