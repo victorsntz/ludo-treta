@@ -1,0 +1,576 @@
+/* Ludo Treta: tela, sala online e sincronização.
+   A partida inteira é um JSON guardado numa linha da tabela ludo_rooms.
+   Quem joga grava a nova versão; os outros celulares buscam a cada segundo. */
+(function () {
+  'use strict';
+  var E = window.LudoEngine;
+  var CFG = {
+    url: 'https://stcskyelzuynfnmdrnth.supabase.co',
+    key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN0Y3NreWVsenV5bmZubWRybnRoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAyNTc1MTcsImV4cCI6MjEwNTgzMzUxN30.NAMhdQBdFi1GdM9QUYAaCzpPwNZgZAJvaietjLIi2-A'
+  };
+  var COLORS = ['#ff4d3d', '#ffc531', '#19b36b', '#2d8cff'];
+  var qs = new URLSearchParams(location.search);
+  var LOCAL = qs.has('local');           // modo de teste: guarda a sala no próprio navegador
+  var SFX = qs.get('eu') || '';          // modo de teste: várias identidades no mesmo navegador
+
+  var mem = {};
+  var store = {
+    get: function (k) { try { var v = localStorage.getItem(k); return v === null ? (mem[k] || null) : v; } catch (e) { return mem[k] || null; } },
+    set: function (k, v) { mem[k] = v; try { localStorage.setItem(k, v); } catch (e) {} }
+  };
+  var ME = store.get('ludo_pid' + SFX);
+  if (!ME) { ME = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); store.set('ludo_pid' + SFX, ME); }
+
+  /* ---------- rede ---------- */
+  function api(path, opt) {
+    opt = opt || {};
+    opt.headers = Object.assign({ apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' }, opt.headers || {});
+    opt.cache = 'no-store';
+    return fetch(CFG.url + '/rest/v1/ludo_rooms' + path, opt);
+  }
+  var Net = LOCAL ? {
+    load: async function (code, since) { var r = JSON.parse(localStorage.getItem('ludo_room_' + code) || 'null'); return r && r.version > since ? r : null; },
+    create: async function (code, state) { if (localStorage.getItem('ludo_room_' + code)) return false; localStorage.setItem('ludo_room_' + code, JSON.stringify({ version: 0, state: state })); return true; },
+    save: async function (code, state, v) { var r = JSON.parse(localStorage.getItem('ludo_room_' + code) || 'null'); if (!r || r.version !== v) return false; localStorage.setItem('ludo_room_' + code, JSON.stringify({ version: v + 1, state: state })); return true; }
+  } : {
+    load: async function (code, since) {
+      var r = await api('?code=eq.' + code + '&version=gt.' + since + '&select=version,state');
+      if (!r.ok) throw new Error('rede ' + r.status);
+      var rows = await r.json(); return rows[0] || null;
+    },
+    create: async function (code, state) {
+      var r = await api('', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ code: code, version: 0, state: state }) });
+      if (r.status === 409) return false;
+      if (!r.ok) throw new Error('rede ' + r.status);
+      return true;
+    },
+    save: async function (code, state, v) {
+      var r = await api('?code=eq.' + code + '&version=eq.' + v + '&select=version', {
+        method: 'PATCH', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ version: v + 1, state: state, updated_at: new Date().toISOString() })
+      });
+      if (!r.ok) throw new Error('rede ' + r.status);
+      return (await r.json()).length === 1;
+    }
+  };
+
+  /* ---------- estado ---------- */
+  var S = null, V = -1, CODE = null, busy = false, polling = false, offline = false;
+  var ui = { view: null, target: null, rolling: false, lastRollId: -1, lastChange: Date.now(), autoT: null, sheet: null, overSeen: false, taps: [] };
+  var $ = function (id) { return document.getElementById(id); };
+  var view = $('view');
+  function esc(t) { return String(t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function mySeat() { return S ? S.seats.findIndex(function (x) { return x && x.pid === ME; }) : -1; }
+  function isHost() { return S && S.host === ME; }
+  function myTurn() { return S && S.phase === 'play' && S.turn === mySeat(); }
+  function seatName(k) { return S.seats[k] ? S.seats[k].name : ''; }
+  function shareLink() { return location.origin + location.pathname + '?sala=' + CODE + (LOCAL ? '&local=1' : ''); }
+  function setUrl(code) {
+    var p = [];
+    if (code) p.push('sala=' + code);
+    if (LOCAL) p.push('local=1');
+    if (SFX) p.push('eu=' + encodeURIComponent(SFX));
+    try { history.replaceState(null, '', location.pathname + (p.length ? '?' + p.join('&') : '')); } catch (e) {}
+  }
+
+  var toastT;
+  function toast(t) { var el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, 2600); }
+  function netErr() { offline = true; toast('Sem conexão. Tentando de novo.'); }
+
+  function onChange() {
+    ui.lastChange = Date.now();
+    if (ui.target && !(myTurn() && S.step === 'roll' && !S.cardPlayed)) ui.target = null;
+    if (S && S.phase !== 'over') ui.overSeen = false;
+    render();
+  }
+
+  async function pull() {
+    if (!CODE || polling) return;
+    polling = true;
+    try {
+      var row = await Net.load(CODE, V);
+      offline = false;
+      if (row && row.version > V) { S = row.state; V = row.version; onChange(); }
+    } finally { polling = false; }
+  }
+
+  /* Aplica uma mudança no estado e grava. Toques seguidos entram em fila, nenhum se perde.
+     Se alguém gravou antes, recarrega (e tenta de novo, se pedido). */
+  var chain = Promise.resolve();
+  function commit(mut, tries) {
+    var p = chain.then(function () { return commitNow(mut, tries); });
+    chain = p.catch(function () {});
+    return p;
+  }
+  async function commitNow(mut, tries) {
+    if (!S) return false;
+    busy = true;
+    var ok = false;
+    try {
+      for (var t = 0; t < (tries || 1); t++) {
+        var s = JSON.parse(JSON.stringify(S));
+        if (mut(s) === false) return false;
+        var base = V;
+        if (await Net.save(CODE, s, base)) { offline = false; S = s; V = base + 1; ok = true; break; }
+        polling = false; await pull();
+      }
+    } catch (e) { netErr(); }
+    finally { busy = false; }
+    if (ok) onChange(); else if (S) render();
+    return ok;
+  }
+
+  /* ---------- geometria do tabuleiro (150 x 150, casa de 10) ---------- */
+  function rot(x, y, k) { return k === 0 ? [x, y] : k === 1 ? [150 - y, x] : k === 2 ? [150 - x, 150 - y] : [y, 150 - x]; }
+  function sqXY(g) {
+    var k = Math.floor(g / 13), i = g % 13, c, r;
+    if (i < 6) { c = -1; r = i; } else if (i === 6) { c = 0; r = 5; } else { c = 1; r = 12 - i; }
+    return rot(75 + c * 10, 55 - r * 10, k);
+  }
+  var SLOTS = [[111, 21], [129, 21], [111, 39], [129, 39]];
+  function pieceXY(k, p, i) {
+    if (p === null) return rot(SLOTS[i][0], SLOTS[i][1], k);
+    if (p <= 50) return sqXY(E.gsq(k, p));
+    if (p < E.GOAL) return rot(75, 5 + (p - 50) * 10, k);
+    return rot(75 + (i - 1.5) * 3.6, 66.3, k);
+  }
+
+  function boardSVG() {
+    var h = '<rect x="-1" y="2.4" width="152" height="152" rx="9" fill="var(--ink)" stroke="var(--ink)" stroke-width="1.6"/>' +
+      '<rect x="-1" y="-1" width="152" height="152" rx="9" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.6"/>';
+    var k, i, g, j, xy;
+    for (k = 0; k < 4; k++) {
+      var b = rot(120, 30, k);
+      h += '<g class="base" data-base="' + k + '"><rect x="' + (b[0] - 27) + '" y="' + (b[1] - 27) + '" width="54" height="54" rx="8" fill="' + COLORS[k] + '" stroke="var(--ink)" stroke-width="1"/>' +
+        '<rect x="' + (b[0] - 18.5) + '" y="' + (b[1] - 21) + '" width="37" height="38" rx="7" fill="#fff" stroke="var(--ink)" stroke-width=".8"/>';
+      for (i = 0; i < 4; i++) { xy = pieceXY(k, null, i); h += '<circle cx="' + xy[0] + '" cy="' + (xy[1] - 1.5) + '" r="5.2" fill="' + COLORS[k] + '" fill-opacity=".22" stroke="var(--ink)" stroke-width=".5"/>'; }
+      h += '<text class="blabel" data-label="' + k + '" x="' + b[0] + '" y="' + (b[1] + 23.6) + '"></text></g>';
+    }
+    for (g = 0; g < 52; g++) {
+      xy = sqXY(g); k = Math.floor(g / 13); i = g % 13;
+      var fill = i === 8 ? COLORS[k] : E.isCardSq(g) ? 'var(--ink)' : '#fff';
+      h += '<rect class="sq" x="' + (xy[0] - 5) + '" y="' + (xy[1] - 5) + '" width="10" height="10" style="fill:' + fill + '"/>';
+      if (E.isSafe(g)) h += '<text x="' + xy[0] + '" y="' + (xy[1] + 2.3) + '" font-size="6.5" text-anchor="middle" fill="var(--ink)" fill-opacity="' + (i === 8 ? '.5' : '.3') + '">★</text>';
+      if (E.isCardSq(g)) h += '<text x="' + xy[0] + '" y="' + (xy[1] + 2.4) + '" font-size="6.6" text-anchor="middle" fill="var(--c1)" style="font-family:var(--display)">?</text>';
+    }
+    for (k = 0; k < 4; k++) {
+      for (j = 1; j <= 5; j++) { xy = rot(75, 5 + j * 10, k); h += '<rect class="sq" x="' + (xy[0] - 5) + '" y="' + (xy[1] - 5) + '" width="10" height="10" style="fill:' + COLORS[k] + '"/>'; }
+      var a = rot(60, 60, k), c2 = rot(90, 60, k);
+      h += '<polygon points="' + a.join(',') + ' ' + c2.join(',') + ' 75,75" fill="' + COLORS[k] + '" stroke="var(--ink)" stroke-width=".55"/>';
+    }
+    return h + '<g class="pcs" id="pcs"></g>';
+  }
+
+  /* ---------- telas ---------- */
+  function render() {
+    var chip = $('btnRoom');
+    chip.hidden = !CODE; chip.textContent = CODE ? 'Sala ' + CODE : '';
+    if (!CODE) return renderHome();
+    if (!S) { ui.view = 'load'; view.innerHTML = '<section class="stack home"><div class="card"><strong>Entrando na sala ' + esc(CODE) + '…</strong></div></section>'; return; }
+    if (S.phase === 'lobby') return renderLobby();
+    renderGame();
+  }
+
+  function keepInput(build) {
+    var old = $('nameIn'), val = old ? old.value : (store.get('ludo_name') || ''), had = old && document.activeElement === old;
+    build();
+    var n = $('nameIn'); if (n) { n.value = val; if (had) n.focus(); }
+  }
+
+  function renderHome() {
+    if (ui.view === 'home') return;
+    ui.view = 'home';
+    view.innerHTML = '<section class="stack home">' +
+      '<p class="hero">Ludo com <em>cartas</em> e zero piedade.</p>' +
+      '<p class="sub">Cada um no seu celular. Crie a sala, mande o link e comece a perder amigos.</p>' +
+      '<div class="card stack"><label class="label" for="nameIn">Seu nome</label>' +
+      '<input id="nameIn" class="field" maxlength="12" autocomplete="off" placeholder="Como te chamam na mesa">' +
+      '<button class="btn pri" data-act="create">Criar sala</button></div>' +
+      '<div class="card stack"><label class="label" for="codeIn">Já tem um código?</label><div class="row">' +
+      '<input id="codeIn" class="field grow" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="ABCD">' +
+      '<button class="btn dark" data-act="enter">Entrar</button></div></div></section>';
+    $('nameIn').value = store.get('ludo_name') || '';
+  }
+
+  function renderLobby() {
+    ui.view = 'lobby'; closeSheetIf('over');
+    var me = mySeat(), n = E.active(S).length, hostSeat = S.seats.find(function (x) { return x && x.pid === S.host; });
+    var wa = 'https://wa.me/?text=' + encodeURIComponent('Bora jogar Ludo Treta? Entra na minha sala: ' + shareLink());
+    var h = '<section class="stack home"><div class="card stack"><span class="label">Sala</span><div class="code">' + esc(CODE) + '</div>' +
+      '<p class="hint">Mande o link pra galera. Quem abrir já cai nesta sala.</p>' +
+      '<div class="row"><button class="btn pri grow" data-act="copy">Copiar link</button><a class="btn grow" target="_blank" rel="noopener" href="' + esc(wa) + '">WhatsApp</a></div></div>' +
+      '<div class="card stack"><span class="label">Jogadores ' + n + '/4</span><div class="seats">';
+    S.seats.forEach(function (x, k) {
+      h += x ? '<div class="seat"><span class="dot" style="background:' + COLORS[k] + '"></span>' + esc(x.name) + '<small>' + (x.pid === ME ? 'você' : '') + (x.pid === S.host ? (x.pid === ME ? ' · ' : '') + 'anfitrião' : '') + '</small></div>'
+             : '<div class="seat free"><span class="dot" style="background:' + COLORS[k] + ';opacity:.4"></span>vaga livre</div>';
+    });
+    h += '</div>';
+    if (me < 0 && n < 4) h += '<input id="nameIn" class="field" maxlength="12" autocomplete="off" placeholder="Seu nome"><button class="btn pri" data-act="join">Entrar na sala</button>';
+    else if (me < 0) h += '<p class="hint">A sala lotou. Peça pra alguém abrir outra.</p>';
+    if (me >= 0 && isHost()) {
+      h += '<span class="label">Peças por jogador</span><div class="seg">';
+      [2, 3, 4].forEach(function (v) { h += '<button data-act="pieces" data-v="' + v + '" aria-pressed="' + (S.opts.pieces === v) + '">' + v + '</button>'; });
+      h += '</div><p class="hint">Com 2 a partida voa. Com 4 dá tempo de criar inimizade.</p>' +
+        '<button class="btn pri" data-act="start"' + (n < 2 ? ' disabled' : '') + '>' + (n < 2 ? 'Esperando mais alguém entrar' : 'Começar partida') + '</button>';
+    } else if (me >= 0) h += '<p class="hint">Esperando ' + esc(hostSeat ? hostSeat.name : 'o anfitrião') + ' começar a partida.</p>';
+    h += '<button class="btn sm" data-act="leave">Sair da sala</button></div></section>';
+    keepInput(function () { view.innerHTML = h; });
+  }
+
+  var pcEl = {};
+  function renderGame() {
+    if (ui.view !== 'game') {
+      ui.view = 'game'; pcEl = {};
+      view.innerHTML = '<section class="game"><div class="players" id="players"></div>' +
+        '<div class="boardwrap"><svg id="board" viewBox="-3 -3 156 159" role="img" aria-label="Tabuleiro">' + boardSVG() + '</svg></div>' +
+        '<div class="panel"><div class="status" id="status"></div><div class="play"><button class="die" id="die" data-act="roll" aria-label="Jogar o dado"></button><div class="hand" id="hand"></div></div></div></section>';
+    }
+    updPlayers(); updPieces(); updDie(); updHand(); updStatus(); updOver(); maybeAuto();
+  }
+
+  function updPlayers() {
+    var h = '';
+    E.active(S).forEach(function (k) {
+      var home = S.pieces[k].filter(function (p) { return p === E.GOAL; }).length;
+      h += '<div class="pl' + (S.turn === k && S.phase === 'play' ? ' on' : '') + (S.frozen[k] ? ' ice' : '') + '"><span class="dot" style="background:' + COLORS[k] + '"></span><b>' +
+        esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">eu</span>' : '') + '<i>' + (S.frozen[k] ? '🧊 ' : '') + '🏠' + home + ' 🃏' + S.hands[k].length + '</i></div>';
+    });
+    $('players').innerHTML = h;
+    for (var k = 0; k < 4; k++) {
+      var base = view.querySelector('[data-base="' + k + '"]'), lab = view.querySelector('[data-label="' + k + '"]');
+      base.classList.toggle('off', !S.seats[k]);
+      lab.textContent = S.seats[k] ? seatName(k) : '';
+    }
+  }
+
+  function updPieces() {
+    var layer = $('pcs'), me = mySeat();
+    var legal = myTurn() && S.step === 'move' && !busy ? E.legalMoves(S) : [];
+    var tg = ui.target ? E.targets(S, ui.target.c) : null;
+    var items = [], spots = {}, seen = {};
+    E.active(S).forEach(function (k) {
+      S.pieces[k].forEach(function (p, i) {
+        var xy = pieceXY(k, p, i);
+        var key = (p === null || p === E.GOAL) ? 'u' + k + '_' + i : Math.round(xy[0]) + '_' + Math.round(xy[1]);
+        (spots[key] = spots[key] || []).push(items.length);
+        items.push({ k: k, i: i, p: p, xy: xy, key: key });
+      });
+    });
+    var top = [];
+    items.forEach(function (it, idx) {
+      var grp = spots[it.key], n = grp.length, j = grp.indexOf(idx), off = [0, 0], sc = 1;
+      if (it.p === E.GOAL) sc = 0.55;
+      else if (it.p === null) off = [0, -1.5];
+      else if (n === 2) { off = [j ? 2.3 : -2.3, 0]; sc = 0.78; }
+      else if (n === 3) { off = [[-2.3, -2], [2.3, -2], [0, 2.3]][j]; sc = 0.7; }
+      else if (n >= 4) { off = [[-2.4, -2.4], [2.4, -2.4], [-2.4, 2.4], [2.4, 2.4]][j % 4]; sc = 0.62; }
+      var id = it.k + '_' + it.i, el = pcEl[id];
+      seen[id] = 1;
+      var tf = 'translate(' + (it.xy[0] + off[0]) + 'px,' + (it.xy[1] + off[1]) + 'px) scale(' + sc + ')';
+      if (!el) {
+        el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        el.setAttribute('class', 'pc'); el.dataset.k = it.k; el.dataset.i = it.i;
+        el.innerHTML = '<circle r="6.5" fill="transparent"/><circle class="sh" cy="1.2" r="3.7"/><circle class="body" r="3.6" fill="' + COLORS[it.k] + '"/>' +
+          '<circle class="shine" cx="-1.1" cy="-1.2" r="1"/><circle class="shield" r="5.3"/><circle class="ring" r="5.3"/>';
+        el.style.transform = tf; layer.appendChild(el); pcEl[id] = el;
+      } else el.style.transform = tf;
+      var can = !ui.target && it.k === me && legal.indexOf(it.i) >= 0;
+      var isT = false, sel = false;
+      if (ui.target) {
+        if (ui.target.stage === 'own') isT = it.k === me && tg.own.indexOf(it.i) >= 0;
+        else { isT = tg.opp.some(function (x) { return x.k === it.k && x.i === it.i; }); sel = it.k === me && it.i === ui.target.own; }
+      }
+      el.classList.toggle('can', can); el.classList.toggle('tgt', isT); el.classList.toggle('sel', sel);
+      el.classList.toggle('prot', E.onTrack(it.p) && E.shielded(S, it.k, it.i));
+      if (can || isT) top.push(el);
+    });
+    Object.keys(pcEl).forEach(function (id) { if (!seen[id]) { pcEl[id].remove(); delete pcEl[id]; } });
+    top.forEach(function (el) { if (layer.lastChild !== el) layer.appendChild(el); });
+  }
+
+  var PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+  function pips(v) { var h = ''; for (var i = 0; i < 9; i++) h += '<u' + (PIPS[v].indexOf(i) >= 0 ? ' class="p"' : '') + '></u>'; return h; }
+  function canRoll() { return myTurn() && S.step === 'roll' && !ui.rolling && !busy && !ui.target; }
+  function updDie() {
+    var d = $('die'), ready = myTurn() && S.step === 'roll' && !ui.rolling && !ui.target;
+    if (ui.rolling) return;
+    var lr = S.lastRoll;
+    if (lr && lr.id !== ui.lastRollId) { d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); }
+    ui.lastRollId = lr ? lr.id : -1;
+    d.disabled = !ready;
+    d.classList.toggle('go', ready);
+    d.innerHTML = ready ? '<em>JOGAR<br>DADO</em>' + (S.mult === 2 ? '<span class="x2">x2</span>' : '') : (lr ? pips(lr.v) + (lr.x2 ? '<span class="x2">x2</span>' : '') : '<em>…</em>');
+  }
+
+  function updHand() {
+    var me = mySeat(), el = $('hand'), h = '';
+    if (me < 0) { el.innerHTML = '<div class="pc-card slot" style="grid-column:1/-1">Você está assistindo</div>'; return; }
+    for (var i = 0; i < E.HAND_MAX; i++) {
+      var c = S.hands[me][i];
+      if (!c) { h += '<div class="pc-card slot">' + (i === 0 && !S.hands[me].length ? 'sem cartas' : '') + '</div>'; continue; }
+      h += '<button class="pc-card' + (E.playable(S, me, c) ? ' ok' : '') + '" data-act="card" data-hi="' + i + '"><span class="e">' + E.CARDS[c].e + '</span><span class="n">' + E.CARDS[c].n + '</span></button>';
+    }
+    el.innerHTML = h;
+  }
+
+  function updStatus() {
+    var me = mySeat(), el = $('status'), t, sub = S.log[0] || '', btn = '';
+    if (S.phase === 'over') { t = seatName(S.winner) + ' venceu!'; }
+    else if (ui.target) {
+      t = ui.target.stage === 'own' ? 'Toque numa peça sua.' : 'Toque numa peça rival.';
+      sub = E.CARDS[ui.target.c].n; btn = '<button class="btn sm" data-act="cancel">Cancelar</button>';
+    } else if (S.turn === me) {
+      if (S.step === 'roll') t = S.cardPlayed ? 'Agora jogue o dado.' : 'Sua vez! Jogue o dado.';
+      else t = E.legalMoves(S).length ? 'Você anda ' + S.roll * S.mult + '. Toque na peça.' : 'Tirou ' + S.roll + '. Nada pra mover.';
+    } else {
+      t = 'Vez de ' + seatName(S.turn) + '.';
+      if (me < 0) btn = '<button class="btn sm" data-act="room">Sou jogador</button>';
+      else if (isHost() && Date.now() - ui.lastChange > 30000) btn = '<button class="btn sm" data-act="skip">Pular vez</button>';
+    }
+    if (offline) sub = 'Sem conexão. Tentando de novo.';
+    el.innerHTML = '<div class="txt"><strong></strong><span></span></div>' + btn;
+    el.querySelector('strong').textContent = t; el.querySelector('span').textContent = sub;
+  }
+
+  function updOver() {
+    if (S.phase !== 'over') { closeSheetIf('over'); return; }
+    if (ui.overSeen) return;
+    ui.overSeen = true;
+    var mine = S.winner === mySeat();
+    openSheet('over', '<div class="big">🏆</div><h2>' + esc(seatName(S.winner)) + ' venceu!</h2>' +
+      '<p>' + (mine ? 'Você levou todo mundo pra casa. Pode se gabar no grupo.' : 'Dessa vez não deu. A revanche existe pra isso.') + '</p>' +
+      (isHost() ? '<button class="btn pri" data-act="rematch">Revanche</button>' : '<p class="hint">Só o anfitrião chama a revanche.</p>') +
+      '<button class="btn" data-act="close">Ver o tabuleiro</button>');
+  }
+
+  /* Quando só existe uma jogada possível (ou nenhuma), o jogo anda sozinho. */
+  function maybeAuto() {
+    clearTimeout(ui.autoT);
+    if (!myTurn() || S.step !== 'move') return;
+    var me = mySeat(), L = E.legalMoves(S);
+    if (!L.length) {
+      ui.autoT = setTimeout(function () {
+        commit(function (s) { if (s.phase !== 'play' || s.turn !== me || s.step !== 'move' || E.legalMoves(s).length) return false; E.pass(s); })
+          .then(function (ok) { if (!ok) setTimeout(function () { if (S) maybeAuto(); }, 2000); });
+      }, 1300);
+    } else if (new Set(L.map(function (i) { return S.pieces[me][i]; })).size === 1) {
+      ui.autoT = setTimeout(function () { doMove(L[0]).then(function (ok) { if (!ok) setTimeout(function () { if (S) maybeAuto(); }, 2000); }); }, 800);
+    }
+  }
+
+  /* ---------- ações ---------- */
+  function doMove(i) {
+    var me = mySeat();
+    clearTimeout(ui.autoT);
+    return commit(function (s) { if (s.phase !== 'play' || s.turn !== me || s.step !== 'move') return false; if (!E.move(s, i, Math.random)) return false; });
+  }
+
+  /* Mão boa: ligada sozinha pra quem entra como Victor. Os 5 toques no logo ligam ou desligam neste aparelho. */
+  function maoBoa() {
+    var v = store.get('ludo_mao'), me = mySeat();
+    if (v === '1' || v === '0') return v === '1';
+    return me >= 0 && /^victor$/i.test(seatName(me).trim());
+  }
+
+  function doRoll() {
+    if (!canRoll()) return;
+    var me = mySeat(), d = $('die');
+    ui.rolling = true; d.disabled = true; d.classList.remove('go'); d.classList.add('shake');
+    var iv = setInterval(function () { d.innerHTML = pips(1 + Math.floor(Math.random() * 6)); }, 70);
+    setTimeout(function () {
+      clearInterval(iv);
+      var v = 1 + Math.floor(Math.random() * 6);
+      if (maoBoa() && Math.random() < 0.18) v = 6;
+      d.innerHTML = pips(v);
+      commit(function (s) { if (s.phase !== 'play' || s.turn !== me || s.step !== 'roll') return false; E.roll(s, v); })
+        .then(function () { ui.rolling = false; d.classList.remove('shake'); if (S) { ui.lastRollId = S.lastRoll ? S.lastRoll.id : -1; render(); } });
+    }, 480);
+  }
+
+  function useCard(hi, arg) {
+    var me = mySeat();
+    ui.target = null; closeSheet();
+    return commit(function (s) { if (s.turn !== me) return false; if (!E.playCard(s, hi, arg)) return false; })
+      .then(function (ok) { if (!ok) { toast('Não deu pra usar essa carta agora.'); render(); } });
+  }
+
+  function cardSheet(hi) {
+    var me = mySeat(), c = S.hands[me][hi]; if (!c) return;
+    var K = E.CARDS[c], ok = E.playable(S, me, c), why = '';
+    if (!ok) why = !myTurn() ? 'Guarde pra sua vez.' : S.step !== 'roll' ? 'Carta só vale antes de jogar o dado.' : S.cardPlayed ? 'Só uma carta por vez.' : 'Sem alvo pra essa carta agora.';
+    openSheet('card', '<div class="big">' + K.e + '</div><h2>' + K.n + '</h2><p>' + K.d + '</p>' +
+      (ok ? '<button class="btn pri" data-act="use" data-hi="' + hi + '">Usar agora</button>' : '<p class="hint">' + why + '</p>') +
+      '<button class="btn" data-act="close">Fechar</button>');
+  }
+
+  function startUse(hi) {
+    var me = mySeat(), c = S.hands[me][hi];
+    if (!c || !E.playable(S, me, c)) return closeSheet();
+    var h, t = E.targets(S, c);
+    if (c === 'viciado') {
+      h = '<h2>Que número você quer?</h2><div class="nums">';
+      for (var n = 1; n <= 6; n++) h += '<button class="btn" data-act="num" data-hi="' + hi + '" data-n="' + n + '">' + n + '</button>';
+      return openSheet('card', h + '</div><button class="btn" data-act="close">Cancelar</button>');
+    }
+    if (c === 'gelo') {
+      h = '<h2>Quem vai pro gelo?</h2>';
+      t.seats.forEach(function (k) { h += '<button class="btn" data-act="ice" data-hi="' + hi + '" data-k="' + k + '"><span class="dot" style="background:' + COLORS[k] + '"></span>' + esc(seatName(k)) + '</button>'; });
+      return openSheet('card', h + '<button class="btn" data-act="close">Cancelar</button>');
+    }
+    if (c === 'escudo' || c === 'troca') { ui.target = { hi: hi, c: c, stage: 'own', own: null }; closeSheet(); return render(); }
+    if (c === 're' || c === 'despejo') { ui.target = { hi: hi, c: c, stage: 'opp', own: null }; closeSheet(); return render(); }
+    useCard(hi, {});
+  }
+
+  function pieceTap(k, i) {
+    var me = mySeat();
+    if (ui.target) {
+      var t = E.targets(S, ui.target.c);
+      if (ui.target.stage === 'own') {
+        if (k !== me || t.own.indexOf(i) < 0) return;
+        if (ui.target.c === 'escudo') return useCard(ui.target.hi, { own: i });
+        ui.target.own = i; ui.target.stage = 'opp'; return render();
+      }
+      if (!t.opp.some(function (x) { return x.k === k && x.i === i; })) return;
+      return useCard(ui.target.hi, { own: ui.target.own, opp: { k: k, i: i } });
+    }
+    if (k === me && myTurn() && S.step === 'move' && E.legalMoves(S).indexOf(i) >= 0) doMove(i);
+  }
+
+  function cleanName() {
+    var el = $('nameIn'), n = el ? el.value.trim().replace(/\s+/g, ' ').slice(0, 12) : '';
+    if (!n) { toast('Escreve seu nome primeiro.'); if (el) el.focus(); return null; }
+    store.set('ludo_name', n); return n;
+  }
+
+  async function createRoom() {
+    var name = cleanName(); if (!name || busy) return;
+    busy = true;
+    try {
+      var A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      for (var t = 0; t < 6; t++) {
+        var code = ''; for (var i = 0; i < 4; i++) code += A[Math.floor(Math.random() * A.length)];
+        var st = E.newRoom(ME, name);
+        if (await Net.create(code, st)) { CODE = code; S = st; V = 0; setUrl(code); busy = false; return onChange(); }
+      }
+      toast('Não consegui criar a sala. Tenta de novo.');
+    } catch (e) { netErr(); } finally { busy = false; }
+  }
+
+  async function enterRoom(code) {
+    code = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length < 4) return toast('O código tem 4 letras.');
+    CODE = code; S = null; V = -1; ui.view = null; render();
+    try {
+      polling = false; await pull();
+      if (!S) { toast('Não achei a sala ' + code + '.'); leaveLocal(); } else setUrl(code);
+    } catch (e) { netErr(); }
+  }
+
+  function leaveLocal() { CODE = null; S = null; V = -1; ui.view = null; ui.target = null; closeSheet(); setUrl(null); render(); }
+
+  async function leaveRoom() {
+    var me = mySeat();
+    if (S && S.phase === 'lobby' && me >= 0) {
+      await commit(function (s) {
+        var k = s.seats.findIndex(function (x) { return x && x.pid === ME; }); if (k < 0) return false;
+        s.seats[k] = null;
+        if (s.host === ME) { var nx = s.seats.find(function (x) { return x; }); if (nx) s.host = nx.pid; }
+      }, 3);
+    }
+    leaveLocal();
+  }
+
+  function roomSheet() {
+    if (!CODE || !S) return;
+    var h = '<h2>Sala ' + esc(CODE) + '</h2><p class="hint">Mande este link pra quem for jogar ou assistir.</p>' +
+      '<input class="field" id="linkOut" readonly value="' + esc(shareLink()) + '"><button class="btn pri" data-act="copy">Copiar link</button>';
+    if (S.phase !== 'lobby' && mySeat() < 0) {
+      h += '<span class="label">Trocou de aparelho? Assuma seu lugar</span>';
+      E.active(S).forEach(function (k) { h += '<button class="btn" data-act="claim" data-k="' + k + '"><span class="dot" style="background:' + COLORS[k] + '"></span>Sou ' + esc(seatName(k)) + '</button>'; });
+    }
+    openSheet('room', h + '<button class="btn sm" data-act="leave">Sair da sala</button><button class="btn" data-act="close">Fechar</button>');
+  }
+
+  function rulesSheet() {
+    var h = '<h2>Como joga</h2><div class="rules">' +
+      '<p><b>Objetivo.</b> Dar a volta no tabuleiro e levar todas as suas peças pro centro antes dos outros.</p>' +
+      '<p><b>Dado.</b> Você anda o que tirar. Com 6 você pode tirar peça da base e ainda joga de novo.</p>' +
+      '<p><b>Captura.</b> Caiu em cima de um rival, ele volta pra base e você ganha uma carta. Nas casas com estrela ninguém é capturado.</p>' +
+      '<p><b>Cartas.</b> Parou numa casa preta com interrogação, tirou carta. Dá pra segurar 3 e usar 1 por vez, sempre antes de jogar o dado.</p>' +
+      '<p><b>Chegada.</b> Precisa do número exato pra entrar no centro. Cada peça que chega dá mais uma jogada.</p></div>' +
+      '<span class="label">As cartas</span><div class="clist">';
+    Object.keys(E.CARDS).forEach(function (c) { var K = E.CARDS[c]; h += '<div><span>' + K.e + '</span><span><b>' + K.n + '.</b> ' + K.d + '</span></div>'; });
+    openSheet('rules', h + '</div><button class="btn" data-act="close">Entendi</button>');
+  }
+
+  function openSheet(kind, html) { ui.sheet = kind; $('sheetBox').innerHTML = html; $('sheet').hidden = false; }
+  function closeSheet() { ui.sheet = null; $('sheet').hidden = true; }
+  function closeSheetIf(kind) { if (ui.sheet === kind) closeSheet(); }
+
+  function copyLink() {
+    var link = shareLink();
+    var done = function () { toast('Link copiado. Cola no grupo.'); };
+    var fallback = function () { roomSheet(); var el = $('linkOut'); if (el) { el.focus(); el.select(); } toast('Segura o dedo no link e copia.'); };
+    try { navigator.clipboard.writeText(link).then(done, fallback); } catch (e) { fallback(); }
+  }
+
+  /* ---------- eventos ---------- */
+  document.addEventListener('click', function (e) {
+    var pc = e.target.closest && e.target.closest('.pc');
+    if (pc && S && S.phase === 'play') return pieceTap(+pc.dataset.k, +pc.dataset.i);
+    if (e.target.id === 'sheet') { if (ui.sheet !== 'over') closeSheet(); return; }
+    var b = e.target.closest && e.target.closest('[data-act]'); if (!b) return;
+    var a = b.dataset.act, me = mySeat();
+    if (a === 'rules') rulesSheet();
+    else if (a === 'room') roomSheet();
+    else if (a === 'close') closeSheet();
+    else if (a === 'create') createRoom();
+    else if (a === 'enter') enterRoom($('codeIn').value);
+    else if (a === 'copy') copyLink();
+    else if (a === 'leave') leaveRoom();
+    else if (a === 'join') {
+      var name = cleanName(); if (!name) return;
+      commit(function (s) {
+        if (s.phase !== 'lobby' || s.seats.some(function (x) { return x && x.pid === ME; })) return false;
+        var k = [2, 1, 3, 0].find(function (q) { return !s.seats[q]; }); if (k === undefined) return false; // com 2, um de frente pro outro
+        s.seats[k] = { pid: ME, name: name };
+      }, 5);
+    }
+    else if (a === 'pieces') commit(function (s) { if (s.host !== ME || s.phase !== 'lobby') return false; s.opts.pieces = +b.dataset.v; }, 3);
+    else if (a === 'start') commit(function (s) { if (s.host !== ME || s.phase !== 'lobby' || E.active(s).length < 2) return false; E.newGame(s, Math.random); }, 2);
+    else if (a === 'rematch') { closeSheet(); commit(function (s) { if (s.host !== ME || s.phase !== 'over') return false; s.phase = 'lobby'; }); }
+    else if (a === 'roll') doRoll();
+    else if (a === 'card') cardSheet(+b.dataset.hi);
+    else if (a === 'use') startUse(+b.dataset.hi);
+    else if (a === 'num') useCard(+b.dataset.hi, { n: +b.dataset.n });
+    else if (a === 'ice') useCard(+b.dataset.hi, { seat: +b.dataset.k });
+    else if (a === 'cancel') { ui.target = null; render(); }
+    else if (a === 'skip') commit(function (s) { if (s.host !== ME || s.phase !== 'play' || s.turn === me) return false; E.skip(s); });
+    else if (a === 'claim') {
+      var k = +b.dataset.k; closeSheet();
+      commit(function (s) { if (!s.seats[k] || s.seats.some(function (x) { return x && x.pid === ME; })) return false; if (s.host === s.seats[k].pid) s.host = ME; s.seats[k].pid = ME; }, 2);
+    }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    if (e.target.id === 'codeIn') enterRoom(e.target.value);
+    else if (e.target.id === 'nameIn') { var b = view.querySelector('[data-act="create"],[data-act="join"]'); if (b) b.click(); }
+  });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && CODE && !busy) pull().catch(function () {}); });
+
+
+  $('logo').addEventListener('click', function () {
+    var now = Date.now(); ui.taps = ui.taps.filter(function (t) { return now - t < 2000; }); ui.taps.push(now);
+    if (ui.taps.length >= 5) { ui.taps = []; var on = !maoBoa(); store.set('ludo_mao', on ? '1' : '0'); toast(on ? 'Mão boa ligada 🤫' : 'Mão boa desligada'); }
+  });
+
+  setInterval(function () {
+    if (!CODE || busy || document.hidden) return;
+    pull().catch(function () { if (!offline) { offline = true; if (ui.view === 'game') updStatus(); } });
+    if (ui.view === 'game' && S && S.phase === 'play' && isHost() && !myTurn() && !ui.target) updStatus();
+  }, 1200);
+
+  var boot = (qs.get('sala') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (boot.length >= 4) enterRoom(boot); else render();
+})();
