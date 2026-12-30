@@ -21,6 +21,67 @@
   var ME = store.get('ludo_pid' + SFX);
   if (!ME) { ME = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); store.set('ludo_pid' + SFX, ME); }
 
+  /* ---------- som (sintetizado na hora, sem arquivo de áudio) ---------- */
+  var AC = null, muted = store.get('ludo_mudo') === '1';
+  function audio() {
+    if (!AC) { var C = window.AudioContext || window.webkitAudioContext; if (!C) return null; try { AC = new C(); } catch (e) { return null; } }
+    if (AC.state === 'suspended') { try { AC.resume(); } catch (e) {} }
+    return AC;
+  }
+  function tone(f, at, dur, type, vol, f2) {
+    if (muted || !AC || AC.state !== 'running') return;
+    var o = AC.createOscillator(), g = AC.createGain(), t0 = AC.currentTime + at;
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f, t0);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(AC.destination); o.start(t0); o.stop(t0 + dur + 0.03);
+  }
+  function rattle(at, dur, vol) {
+    if (muted || !AC || AC.state !== 'running') return;
+    var n = Math.floor(AC.sampleRate * dur), buf = AC.createBuffer(1, n, AC.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    var src = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+    src.buffer = buf; f.type = 'bandpass'; f.frequency.value = 1800 + Math.random() * 1400; g.gain.value = vol;
+    src.connect(f); f.connect(g); g.connect(AC.destination); src.start(AC.currentTime + at);
+  }
+  var SND = {
+    dice: function () { for (var i = 0; i < 6; i++) rattle(i * 0.075, 0.05, 0.5); },
+    move: function () { tone(520, 0, 0.1, 'triangle', 0.25, 800); },
+    capture: function () { tone(420, 0, 0.38, 'sawtooth', 0.18, 80); tone(210, 0.1, 0.32, 'square', 0.09, 55); },
+    home: function () { [523, 659, 784].forEach(function (f, i) { tone(f, i * 0.09, 0.2, 'triangle', 0.22); }); },
+    card: function () { tone(880, 0, 0.1, 'sine', 0.2); tone(1320, 0.08, 0.18, 'sine', 0.2); },
+    use: function () { tone(300, 0, 0.24, 'square', 0.1, 1300); },
+    ice: function () { tone(1900, 0, 0.28, 'sine', 0.14, 900); tone(2500, 0.06, 0.22, 'sine', 0.09, 1200); },
+    turn: function () { tone(660, 0, 0.13, 'sine', 0.22); tone(990, 0.14, 0.22, 'sine', 0.22); },
+    win: function () { [523, 659, 784, 1047, 784, 1047].forEach(function (f, i) { tone(f, i * 0.13, 0.24, 'triangle', 0.24); }); }
+  };
+  /* Compara o estado de antes com o de agora e toca o que aconteceu. */
+  function soundDiff(P, N) {
+    if (!N || !N.pieces || N.phase === 'lobby') return;
+    var me = N.seats.findIndex(function (x) { return x && x.pid === ME; }), wait = 0;
+    var q = function (name) { setTimeout(SND[name], wait); wait += 190; };
+    var mineNow = N.phase === 'play' && N.turn === me;
+    if (!P || !P.pieces || P.phase === 'lobby') { if (mineNow) q('turn'); return; }
+    if (N.lastRoll && (!P.lastRoll || P.lastRoll.id !== N.lastRoll.id) && N.lastRoll.seat !== me) q('dice');
+    var cap = false, home = false, moved = false, used = false, got = false, iced = false, k, i;
+    for (k = 0; k < 4; k++) {
+      for (i = 0; i < N.pieces[k].length; i++) {
+        var a = P.pieces[k][i], b = N.pieces[k][i];
+        if (a === undefined || a === b) continue;
+        if (b === null) cap = true; else if (b === E.GOAL) home = true; else moved = true;
+      }
+      if (N.hands[k].length < P.hands[k].length) used = true;
+      if (k === me && N.hands[k].length > P.hands[k].length) got = true;
+      if (N.frozen[k] && !P.frozen[k]) iced = true;
+    }
+    if (used) q('use');
+    if (iced) q('ice');
+    if (cap) q('capture'); else if (home) q('home'); else if (moved) q('move');
+    if (got) q('card');
+    if (N.phase === 'over' && P.phase !== 'over') q('win');
+    else if (mineNow && P.turn !== me) { q('turn'); try { if (!muted && navigator.vibrate) navigator.vibrate(70); } catch (e) {} }
+  }
+
   /* ---------- rede ---------- */
   function api(path, opt) {
     opt = opt || {};
@@ -79,6 +140,8 @@
 
   function onChange() {
     ui.lastChange = Date.now();
+    try { soundDiff(ui.prev, S); } catch (e) {}
+    ui.prev = S ? JSON.parse(JSON.stringify(S)) : null;
     if (ui.target && !(myTurn() && S.step === 'roll' && !S.cardPlayed)) ui.target = null;
     if (S && S.phase !== 'over') ui.overSeen = false;
     render();
@@ -164,7 +227,8 @@
   /* ---------- telas ---------- */
   function render() {
     var chip = $('btnRoom');
-    chip.hidden = !CODE; chip.textContent = CODE ? 'Sala ' + CODE : '';
+    chip.hidden = !CODE; chip.textContent = CODE || '';
+    $('btnMute').textContent = muted ? '🔇' : '🔊';
     if (!CODE) return renderHome();
     if (!S) { ui.view = 'load'; view.innerHTML = '<section class="stack home"><div class="card"><strong>Entrando na sala ' + esc(CODE) + '…</strong></div></section>'; return; }
     if (S.phase === 'lobby') return renderLobby();
@@ -376,6 +440,7 @@
     if (!canRoll()) return;
     var me = mySeat(), d = $('die');
     ui.rolling = true; d.disabled = true; d.classList.remove('go'); d.classList.add('shake');
+    audio(); SND.dice();
     var iv = setInterval(function () { d.innerHTML = pips(1 + Math.floor(Math.random() * 6)); }, 70);
     setTimeout(function () {
       clearInterval(iv);
@@ -467,7 +532,7 @@
     } catch (e) { netErr(); }
   }
 
-  function leaveLocal() { CODE = null; S = null; V = -1; ui.view = null; ui.target = null; closeSheet(); setUrl(null); render(); }
+  function leaveLocal() { CODE = null; S = null; V = -1; ui.prev = null; ui.view = null; ui.target = null; closeSheet(); setUrl(null); render(); }
 
   async function leaveRoom() {
     var me = mySeat();
@@ -522,7 +587,8 @@
     if (e.target.id === 'sheet') { if (ui.sheet !== 'over') closeSheet(); return; }
     var b = e.target.closest && e.target.closest('[data-act]'); if (!b) return;
     var a = b.dataset.act, me = mySeat();
-    if (a === 'rules') rulesSheet();
+    if (a === 'mute') { muted = !muted; store.set('ludo_mudo', muted ? '1' : '0'); b.textContent = muted ? '🔇' : '🔊'; if (!muted) { audio(); setTimeout(SND.card, 60); } }
+    else if (a === 'rules') rulesSheet();
     else if (a === 'room') roomSheet();
     else if (a === 'close') closeSheet();
     else if (a === 'create') createRoom();
@@ -557,6 +623,7 @@
     if (e.target.id === 'codeIn') enterRoom(e.target.value);
     else if (e.target.id === 'nameIn') { var b = view.querySelector('[data-act="create"],[data-act="join"]'); if (b) b.click(); }
   });
+  document.addEventListener('pointerdown', audio, { passive: true }); // o navegador só libera som depois de um toque
   document.addEventListener('visibilitychange', function () { if (!document.hidden && CODE && !busy) pull().catch(function () {}); });
 
 
