@@ -54,7 +54,12 @@
     card: function () { tone(880, 0, 0.1, 'sine', 0.2); tone(1320, 0.08, 0.18, 'sine', 0.2); },
     use: function () { tone(300, 0, 0.24, 'square', 0.1, 1300); },
     ice: function () { tone(1900, 0, 0.28, 'sine', 0.14, 900); tone(2500, 0.06, 0.22, 'sine', 0.09, 1200); },
-    turn: function () { tone(660, 0, 0.13, 'sine', 0.22); tone(990, 0.14, 0.22, 'sine', 0.22); },
+    // Sua vez: campainha de três notas subindo, com timbre de sino. É o único som do jogo com essa cara.
+    turn: function () {
+      [[784, 0], [1047, 0.17], [1568, 0.34]].forEach(function (n) {
+        tone(n[0], n[1], 0.55, 'sine', 0.3); tone(n[0] * 2, n[1], 0.3, 'sine', 0.1); tone(n[0] * 3, n[1], 0.16, 'sine', 0.05);
+      });
+    },
     msg: function () { tone(740, 0, 0.07, 'sine', 0.16); tone(1110, 0.07, 0.1, 'sine', 0.16); },
     tick: function () { tone(1200, 0, 0.05, 'square', 0.12); },
     fx: {
@@ -86,7 +91,7 @@
     if (iced) q('ice');
     if (got) q('card');
     if (N.phase === 'over' && P.phase !== 'over') q('win');
-    else if (mineNow && P.turn !== me) { q('turn'); try { if (!muted && navigator.vibrate) navigator.vibrate(70); } catch (e) {} }
+    else if (mineNow && P.turn !== me) { q('turn'); try { if (!muted && navigator.vibrate) navigator.vibrate([90, 70, 90, 70, 160]); } catch (e) {} }
   }
 
   /* ---------- rede ---------- */
