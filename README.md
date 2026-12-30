@@ -10,12 +10,14 @@ Ludo online com cartas de poder. Até 4 pessoas, cada uma no seu celular.
 
 Parou numa casa preta com interrogação, tirou carta. Capturou um rival, tirou carta também. Dá pra segurar 3 e usar 1 por vez, sempre antes de jogar o dado.
 
+Na partida também tem reação em emoji, chat de texto e voz. A voz vai direto de um celular para o outro (WebRTC); o banco só carrega os recados para eles se acharem.
+
 ## Como funciona por dentro
 
 - `index.html` tem a tela e o visual.
 - `engine.js` tem as regras do jogo, sem nada de tela. Dá pra rodar em Node.
 - `app.js` desenha o tabuleiro e sincroniza a sala.
 
-A partida inteira é um JSON guardado em uma linha da tabela `ludo_rooms` no Supabase. Quem joga grava a nova versão e os outros celulares buscam a cada segundo. Não tem servidor próprio nem build: é só publicar os três arquivos.
+A partida inteira é um JSON guardado em uma linha da tabela `ludo_rooms` no Supabase. Reações e chat ficam em uma coluna separada da mesma linha, e a tabela `ludo_signal` guarda por 15 minutos os recados da chamada de voz. Quem joga grava a nova versão e os outros celulares buscam a cada segundo. Não tem servidor próprio nem build: é só publicar os três arquivos.
 
 Para testar sem internet, abra `index.html?local=1`. A sala fica guardada no próprio navegador. Use `&eu=1`, `&eu=2` em abas diferentes para simular vários jogadores.

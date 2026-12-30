@@ -69,7 +69,7 @@
     });
     s.turn = act[Math.floor(rng() * act.length)];
     s.step = 'roll'; s.roll = null; s.rollId = 0; s.lastRoll = null;
-    s.mult = 1; s.cardPlayed = false; s.extra = false;
+    s.mult = 1; s.cardPlayed = false; s.extra = false; s.tries = 0;
     s.winner = null; s.phase = 'play'; s.ev = null;
     say(s, 'Valendo! ' + nm(s, s.turn) + ' começa.');
   }
@@ -85,7 +85,7 @@
   }
 
   function endTurn(s, again) {
-    s.roll = null; s.step = 'roll'; s.mult = 1; s.cardPlayed = false; s.extra = false;
+    s.roll = null; s.step = 'roll'; s.mult = 1; s.cardPlayed = false; s.extra = false; s.tries = 0;
     if (again) return;
     var act = active(s), guard = 0;
     while (guard++ < 20) {
@@ -106,18 +106,32 @@
     say(s, nm(s, s.turn) + (chosen ? ' escolheu ' : ' tirou ') + v + (s.mult === 2 ? ' (vale em dobro).' : '.'));
   }
 
+  /* Sem nenhuma peça na rua, a pessoa tem até 3 jogadas pra tentar o 6. */
+  function locked(s, k) {
+    return s.pieces[k].indexOf(null) >= 0 && s.pieces[k].every(function (p) { return p === null || p === GOAL; });
+  }
   function pass(s) {
-    say(s, nm(s, s.turn) + ' tirou ' + s.roll + ' e não tinha o que mover.');
+    var k = s.turn, t = s.tries || 0;
+    if (s.roll !== 6 && locked(s, k) && t < 2) {
+      s.tries = t + 1; s.roll = null; s.step = 'roll';
+      say(s, nm(s, k) + ' não tirou 6. Tentativa ' + (t + 2) + ' de 3.');
+      return;
+    }
+    say(s, nm(s, k) + ' tirou ' + s.roll + ' e não tinha o que mover.');
     endTurn(s, s.roll === 6 || s.extra);
   }
 
   /* Tempo esgotado: o jogo joga por quem está na vez. */
   function timeout(s, rng) {
     var name = nm(s, s.turn);
-    if (s.step === 'roll') roll(s, 1 + Math.floor(rng() * 6));
+    var who = s.turn, n = 0, L;
     say(s, name + ' dormiu no ponto. O jogo jogou no lugar.');
-    var L = legalMoves(s);
-    if (L.length) move(s, L[Math.floor(rng() * L.length)], rng); else pass(s);
+    do {   // quem tem direito a tentar de novo usa todas as tentativas de uma vez
+      if (s.step === 'roll') roll(s, 1 + Math.floor(rng() * 6));
+      L = legalMoves(s);
+      if (L.length) { move(s, L[Math.floor(rng() * L.length)], rng); break; }
+      pass(s);
+    } while (++n < 3 && s.phase === 'play' && s.turn === who && s.step === 'roll' && s.tries > 0);
   }
 
   function skip(s) {

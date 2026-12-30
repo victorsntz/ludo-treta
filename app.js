@@ -55,6 +55,7 @@
     use: function () { tone(300, 0, 0.24, 'square', 0.1, 1300); },
     ice: function () { tone(1900, 0, 0.28, 'sine', 0.14, 900); tone(2500, 0.06, 0.22, 'sine', 0.09, 1200); },
     turn: function () { tone(660, 0, 0.13, 'sine', 0.22); tone(990, 0.14, 0.22, 'sine', 0.22); },
+    msg: function () { tone(740, 0, 0.07, 'sine', 0.16); tone(1110, 0.07, 0.1, 'sine', 0.16); },
     tick: function () { tone(1200, 0, 0.05, 'square', 0.12); },
     fx: {
       '😂': function () { [0, 1, 2, 3, 4].forEach(function (i) { tone(i % 2 ? 560 : 720, i * 0.11, 0.09, 'square', 0.12, i % 2 ? 480 : 640); }); },
@@ -94,6 +95,33 @@
     opt.cache = 'no-store';
     return fetch(CFG.url + '/rest/v1/ludo_rooms' + path, opt);
   }
+  function sigApi(path, opt) {
+    opt = opt || {};
+    opt.headers = Object.assign({ apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' }, opt.headers || {});
+    opt.cache = 'no-store';
+    return fetch(CFG.url + '/rest/v1/ludo_signal' + path, opt);
+  }
+  var LSG = function (code) { return JSON.parse(localStorage.getItem('ludo_sig_' + code) || '[]'); };
+  var Sig = LOCAL ? {
+    head: async function (code) { var a = LSG(code); return a.length ? a[a.length - 1].id : 0; },
+    send: async function (code, src, dst, kind, data) { var a = LSG(code); a.push({ id: (a.length ? a[a.length - 1].id : 0) + 1, src: src, dst: dst, kind: kind, data: data }); localStorage.setItem('ludo_sig_' + code, JSON.stringify(a.slice(-60))); },
+    load: async function (code, since, me) { return LSG(code).filter(function (r) { return r.id > since && (r.dst === -1 || r.dst === me); }); }
+  } : {
+    head: async function (code) {
+      var r = await sigApi('?code=eq.' + code + '&select=id&order=id.desc&limit=1');
+      if (!r.ok) throw new Error('rede ' + r.status);
+      var rows = await r.json(); return rows[0] ? rows[0].id : 0;
+    },
+    send: async function (code, src, dst, kind, data) {
+      var r = await sigApi('', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ code: code, src: src, dst: dst, kind: kind, data: data }) });
+      if (!r.ok) throw new Error('rede ' + r.status);
+    },
+    load: async function (code, since, me) {
+      var r = await sigApi('?code=eq.' + code + '&id=gt.' + since + '&dst=in.(-1,' + me + ')&order=id.asc&select=id,src,dst,kind,data');
+      if (!r.ok) throw new Error('rede ' + r.status);
+      return r.json();
+    }
+  };
   var LS = function (code) { return JSON.parse(localStorage.getItem('ludo_room_' + code) || 'null'); };
   var Net = LOCAL ? {
     load: async function (code, since, fxSince) { var r = LS(code); return r && (r.version > since || (r.fxv || 0) > fxSince) ? r : null; },
@@ -172,7 +200,11 @@
       if (row && (row.fxv || 0) > FXV) {
         var seen = FXV, mine = mySeat();
         FXV = row.fxv || 0;
-        if (seen >= 0) (row.fx || []).forEach(function (x) { if (x.n > seen && x.k !== mine) showFx(x.k, x.e); });
+        (row.fx || []).forEach(function (x) {
+          if (x.n <= seen) return;
+          if (EMOJIS.indexOf(x.e) >= 0) { if (seen >= 0 && x.k !== mine) showFx(x.k, x.e); }
+          else if (seen < 0 || x.k !== mine) chatAdd(x.k, x.e, seen < 0);
+        });
       }
     } finally { polling = false; }
   }
@@ -224,6 +256,174 @@
     if (me < 0 || !CODE || now - (ui.fxAt || 0) < 1200) return;
     ui.fxAt = now; audio(); showFx(me, e);
     Net.react(CODE, me, e).catch(function () {});
+  }
+
+  /* ---------- chat de texto: viaja no mesmo canal das reações ---------- */
+  var chat = { log: [], unread: 0 };
+  function chatAdd(k, text, quiet) {
+    if (!S || !S.seats[k] || typeof text !== 'string') return;
+    chat.log.push({ k: k, name: seatName(k), t: text.slice(0, 120) });
+    if (chat.log.length > 60) chat.log.shift();
+    if (ui.sheet === 'chat') return chatList();
+    if (quiet) return;
+    if (k !== mySeat()) {
+      chat.unread++; updChatBtn(); SND.msg();
+      var b = document.createElement('div'), who = document.createElement('b'), tx = document.createElement('span');
+      b.className = 'bubble'; who.textContent = seatName(k); who.style.background = COLORS[k]; tx.textContent = text;
+      b.appendChild(who); b.appendChild(tx); $('bubbles').appendChild(b);
+      setTimeout(function () { b.remove(); }, 4200);
+    }
+  }
+  function updChatBtn() {
+    var b = $('btnChat'); if (!b) return;
+    b.innerHTML = '💬' + (chat.unread ? '<em>' + Math.min(chat.unread, 9) + '</em>' : '');
+  }
+  function chatList() {
+    var box = $('chatLog'); if (!box) return;
+    box.innerHTML = '';
+    if (!chat.log.length) { var e = document.createElement('p'); e.className = 'hint'; e.textContent = 'Ninguém falou nada ainda. Começa a provocação.'; box.appendChild(e); }
+    chat.log.forEach(function (m) {
+      var row = document.createElement('div'), who = document.createElement('b'), tx = document.createElement('span');
+      row.className = 'msg' + (m.k === mySeat() ? ' mine' : ''); who.textContent = m.name; who.style.background = COLORS[m.k]; tx.textContent = m.t;
+      row.appendChild(who); row.appendChild(tx); box.appendChild(row);
+    });
+    box.scrollTop = box.scrollHeight;
+  }
+  function chatSheet() {
+    chat.unread = 0; updChatBtn();
+    openSheet('chat', '<h2>Chat da mesa</h2><div class="chatlog" id="chatLog"></div>' +
+      '<div class="row"><input id="chatIn" class="field grow" maxlength="80" autocomplete="off" enterkeyhint="send" placeholder="Fala aí"><button class="btn pri" data-act="say">Enviar</button></div>' +
+      '<button class="btn sm" data-act="close">Fechar</button>');
+    chatList();
+  }
+  function chatSend() {
+    var el = $('chatIn'), me = mySeat(), now = Date.now(); if (!el || me < 0) return;
+    var t = el.value.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!t || now - (ui.sayAt || 0) < 700) return;
+    if (EMOJIS.indexOf(t) >= 0) t += ' ';
+    ui.sayAt = now; el.value = ''; el.focus();
+    chatAdd(me, t, true);
+    Net.react(CODE, me, t).catch(function () { toast('Mensagem não enviada. Sem conexão.'); });
+  }
+
+  /* ---------- voz: o áudio vai direto de um celular pro outro (WebRTC) ----------
+     O banco só carrega os recados pra eles se acharem: "cheguei", "me liga", oferta e resposta.
+     Entre dois jogadores, quem tem o assento de número menor é quem liga. */
+  var voice = { state: 'off', sid: null, stream: null, peers: {}, last: 0, polling: false };
+  var ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] };
+  window.__ludoVoice = function () { var o = {}; Object.keys(voice.peers).forEach(function (k) { o[k] = voice.peers[k].pc.connectionState; }); return { state: voice.state, peers: o }; };
+
+  function gathered(pc) {
+    return new Promise(function (res) {
+      if (pc.iceGatheringState === 'complete') return res();
+      var t = setTimeout(res, 2500);
+      pc.addEventListener('icegatheringstatechange', function () { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+    });
+  }
+  function dropPeer(seat) {
+    var p = voice.peers[seat]; if (!p) return;
+    delete voice.peers[seat];
+    try { p.pc.onconnectionstatechange = null; p.pc.close(); } catch (e) {}
+    if (p.audio) p.audio.remove();
+    updVoice();
+  }
+  function mkPeer(seat, rsid, tries) {
+    var pc = new RTCPeerConnection(ICE), peer = { pc: pc, rsid: rsid, audio: null, tries: tries || 0, oid: null };
+    voice.stream.getTracks().forEach(function (t) { pc.addTrack(t, voice.stream); });
+    pc.ontrack = function (e) {
+      if (!peer.audio) { peer.audio = document.createElement('audio'); peer.audio.autoplay = true; peer.audio.setAttribute('playsinline', ''); peer.audio.style.display = 'none'; document.body.appendChild(peer.audio); }
+      peer.audio.srcObject = e.streams[0]; var pl = peer.audio.play(); if (pl && pl.catch) pl.catch(function () {});
+    };
+    pc.onconnectionstatechange = function () {
+      updVoice();
+      if (pc.connectionState === 'failed' && voice.peers[seat] === peer) {
+        var me = mySeat();
+        if (me < seat && peer.tries < 2) setTimeout(function () { if (voice.peers[seat] === peer && voice.state !== 'off') { dropPeer(seat); callPeer(seat, rsid, peer.tries + 1).catch(function () {}); } }, 2000);
+        else if (peer.tries >= 2) toast('Não consegui conectar a voz com ' + seatName(seat) + '.');
+      }
+    };
+    voice.peers[seat] = peer;
+    return peer;
+  }
+  async function callPeer(seat, rsid, tries) {
+    var peer = mkPeer(seat, rsid, tries), pc = peer.pc;
+    peer.oid = Math.random().toString(36).slice(2, 9);
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc);
+    if (voice.peers[seat] !== peer) return;
+    await Sig.send(CODE, mySeat(), seat, 'offer', { sid: voice.sid, to: rsid, oid: peer.oid, sdp: pc.localDescription.sdp });
+  }
+  async function onSignal(r) {
+    var me = mySeat(), d = r.data || {}, p;
+    if (r.src === me || me < 0) return;
+    if (r.kind === 'bye') return dropPeer(r.src);
+    if (r.kind === 'hello') {
+      dropPeer(r.src);
+      if (me < r.src) await callPeer(r.src, d.sid, 0);
+      else await Sig.send(CODE, me, r.src, 'ack', { sid: voice.sid, to: d.sid });
+      return;
+    }
+    if (d.to !== voice.sid) return;   // recado pra uma sessão antiga minha
+    if (r.kind === 'ack') {
+      p = voice.peers[r.src];
+      if (p && p.rsid === d.sid && p.pc.connectionState !== 'failed') return;
+      dropPeer(r.src); await callPeer(r.src, d.sid, 0);
+    } else if (r.kind === 'offer') {
+      dropPeer(r.src);
+      var peer = mkPeer(r.src, d.sid, 0), pc = peer.pc;
+      await pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
+      await pc.setLocalDescription(await pc.createAnswer());
+      await gathered(pc);
+      if (voice.peers[r.src] !== peer) return;
+      await Sig.send(CODE, me, r.src, 'answer', { sid: voice.sid, to: d.sid, oid: d.oid, sdp: pc.localDescription.sdp });
+    } else if (r.kind === 'answer') {
+      p = voice.peers[r.src];
+      if (p && p.oid === d.oid && p.pc.signalingState === 'have-local-offer') await p.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp });
+    }
+  }
+  async function voicePoll() {
+    if (voice.state === 'off' || voice.polling || !CODE) return;
+    voice.polling = true;
+    try {
+      var rows = await Sig.load(CODE, voice.last, mySeat());
+      for (var i = 0; i < rows.length; i++) { voice.last = Math.max(voice.last, rows[i].id); try { await onSignal(rows[i]); } catch (e) {} }
+    } catch (e) {} finally { voice.polling = false; }
+  }
+  function voiceOff() {
+    if (voice.state === 'off') return;
+    var me = mySeat(); if (CODE && me >= 0) Sig.send(CODE, me, -1, 'bye', { sid: voice.sid }).catch(function () {});
+    Object.keys(voice.peers).forEach(function (k) { dropPeer(+k); });
+    if (voice.stream) voice.stream.getTracks().forEach(function (t) { t.stop(); });
+    voice.stream = null; voice.state = 'off'; updVoice();
+  }
+  async function voiceToggle() {
+    var me = mySeat(); if (me < 0 || voice.busy) return;
+    if (voice.state === 'off') {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) return toast('Este navegador não deixa usar o microfone aqui.');
+      voice.busy = true;
+      try { voice.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+      catch (e) { voice.busy = false; return toast('Microfone bloqueado. Libera a permissão no navegador e toca de novo.'); }
+      voice.sid = Math.random().toString(36).slice(2, 10); voice.state = 'on';
+      try { voice.last = await Sig.head(CODE); await Sig.send(CODE, me, -1, 'hello', { sid: voice.sid }); toast('Voz ligada. De fone fica sem eco.'); }
+      catch (e) { toast('Sem conexão pra ligar a voz. Tenta de novo.'); voice.busy = false; return voiceOff(); }
+      voice.busy = false;
+    } else {
+      var mute = voice.state === 'on';
+      voice.stream.getAudioTracks().forEach(function (t) { t.enabled = !mute; });
+      voice.state = mute ? 'muted' : 'on';
+      toast(mute ? 'Seu microfone está mudo. Você continua ouvindo.' : 'Microfone aberto.');
+    }
+    updVoice();
+  }
+  function updVoice() {
+    var b = $('btnVoice');
+    if (b) { b.className = 'voice ' + voice.state; b.textContent = voice.state === 'muted' ? '🔇' : '🎙️'; b.setAttribute('aria-label', voice.state === 'off' ? 'Entrar na voz' : voice.state === 'on' ? 'Deixar meu microfone mudo' : 'Abrir meu microfone'); }
+    if (ui.view === 'game' && S && S.pieces) updPlayers();
+  }
+  function inVoice(k) {
+    if (voice.state === 'off') return false;
+    if (k === mySeat()) return true;
+    return !!(voice.peers[k] && voice.peers[k].pc.connectionState === 'connected');
   }
 
   /* ---------- avisos grandes: carta usada, carta tirada, sua vez, confete ---------- */
@@ -399,10 +599,13 @@
       view.innerHTML = '<section class="game"><div class="players" id="players"></div>' +
         '<div class="boardwrap"><svg id="board" viewBox="-3 -3 156 159" role="img" aria-label="Tabuleiro">' + boardSVG() + '</svg></div>' +
         '<div class="panel"><div class="timer" id="timer" hidden></div><div class="status" id="status"></div><div class="play"><button class="die" id="die" data-act="roll" aria-label="Jogar o dado"></button><div class="hand" id="hand"></div></div>' +
-        '<div class="react" id="react">' + EMOJIS.map(function (e) { return '<button data-act="fx" data-e="' + e + '" aria-label="Mandar ' + e + '">' + e + '</button>'; }).join('') + '</div></div></section>';
+        '<div class="react" id="react"><button id="btnVoice" class="voice off" data-act="voice" aria-label="Entrar na voz">🎙️</button>' + EMOJIS.map(function (e) { return '<button data-act="fx" data-e="' + e + '" aria-label="Mandar ' + e + '">' + e + '</button>'; }).join('') +
+        '<button id="btnChat" class="chatbtn" data-act="chat" aria-label="Abrir o chat">💬</button></div></div></section>';
       restartTimer();
     }
     $('react').hidden = mySeat() < 0;
+    updChatBtn();
+    var vb = $('btnVoice'); if (vb) { vb.className = 'voice ' + voice.state; vb.textContent = voice.state === 'muted' ? '🔇' : '🎙️'; }
     updPlayers(); updPieces(); updDie(); updHand(); updStatus(); updOver(); maybeAuto();
   }
 
@@ -411,7 +614,7 @@
     E.active(S).forEach(function (k) {
       var home = S.pieces[k].filter(function (p) { return p === E.GOAL; }).length;
       h += '<div class="pl' + (S.turn === k && S.phase === 'play' ? ' on' : '') + (S.frozen[k] ? ' ice' : '') + '"><span class="dot" style="background:' + COLORS[k] + '"></span><b>' +
-        esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">eu</span>' : '') + '<i>' + (S.frozen[k] ? '🧊 ' : '') + '🏠' + home + ' 🃏' + S.hands[k].length + '</i></div>';
+        esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">eu</span>' : '') + '<i>' + (inVoice(k) ? '🎙️ ' : '') + (S.frozen[k] ? '🧊 ' : '') + '🏠' + home + ' 🃏' + S.hands[k].length + '</i></div>';
     });
     $('players').innerHTML = h;
     for (var k = 0; k < 4; k++) {
@@ -581,7 +784,7 @@
       t = ui.target.stage === 'own' ? 'Toque numa peça sua.' : 'Toque numa peça rival.';
       sub = E.CARDS[ui.target.c].n; btn = '<button class="btn sm" data-act="cancel">Cancelar</button>';
     } else if (S.turn === me) {
-      if (S.step === 'roll') t = S.cardPlayed ? 'Agora jogue o dado.' : 'Sua vez! Jogue o dado.';
+      if (S.step === 'roll') t = S.tries ? 'Tenta de novo! Jogada ' + (S.tries + 1) + ' de 3.' : S.cardPlayed ? 'Agora jogue o dado.' : 'Sua vez! Jogue o dado.';
       else t = E.legalMoves(S).length ? 'Você anda ' + S.roll * S.mult + '. Toque na peça.' : 'Tirou ' + S.roll + '. Nada pra mover.';
     } else {
       t = 'Vez de ' + seatName(S.turn) + '.';
@@ -735,7 +938,7 @@
     } catch (e) { netErr(); }
   }
 
-  function leaveLocal() { CODE = null; S = null; V = -1; FXV = -1; ui.prev = null; ui.view = null; ui.target = null; closeSheet(); setUrl(null); render(); }
+  function leaveLocal() { voiceOff(); chat.log = []; chat.unread = 0; CODE = null; S = null; V = -1; FXV = -1; ui.prev = null; ui.view = null; ui.target = null; closeSheet(); setUrl(null); render(); }
 
   async function leaveRoom() {
     var me = mySeat();
@@ -814,6 +1017,9 @@
     else if (a === 'rematch') { closeSheet(); commit(function (s) { if (s.host !== ME || s.phase !== 'over') return false; s.phase = 'lobby'; }); }
     else if (a === 'roll') doRoll();
     else if (a === 'fx') sendFx(b.dataset.e);
+    else if (a === 'voice') voiceToggle();
+    else if (a === 'chat') chatSheet();
+    else if (a === 'say') chatSend();
     else if (a === 'card') cardSheet(+b.dataset.hi);
     else if (a === 'use') startUse(+b.dataset.hi);
     else if (a === 'num') useCard(+b.dataset.hi, { n: +b.dataset.n });
@@ -827,6 +1033,7 @@
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter') return;
+    if (e.target.id === 'chatIn') return chatSend();
     if (e.target.id === 'codeIn') enterRoom(e.target.value);
     else if (e.target.id === 'nameIn') { var b = view.querySelector('[data-act="create"],[data-act="join"]'); if (b) b.click(); }
   });
@@ -843,6 +1050,7 @@
     if (!CODE || busy || document.hidden) return;
     pull().catch(function () { if (!offline) { offline = true; if (ui.view === 'game') updStatus(); } });
     timerTick();
+    voicePoll();
   }, 1200);
 
   var boot = (qs.get('sala') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
