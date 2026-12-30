@@ -169,7 +169,7 @@
           });
         });
       }
-      if (hit.length) { say(s, name + ' mandou ' + hit.join(' e ') + ' de volta pra base!'); give(s, k, rng); }
+      if (hit.length) { again = true; say(s, name + ' mandou ' + hit.join(' e ') + ' de volta pra base e joga de novo!'); give(s, k, rng); }
       if (isCardSq(g)) give(s, k, rng);
     }
     endTurn(s, again);

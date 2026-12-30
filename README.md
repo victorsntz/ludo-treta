@@ -8,7 +8,7 @@ Ludo online com cartas de poder. Até 4 pessoas, cada uma no seu celular.
 2. Mande o link da sala no grupo. Quem abrir já entra nela.
 3. O anfitrião escolhe quantas peças cada um tem e começa a partida.
 
-Parou numa casa preta com interrogação, tirou carta. Capturou um rival, tirou carta também. Dá pra segurar 3 e usar 1 por vez, sempre antes de jogar o dado.
+Parou numa casa preta com interrogação, tirou carta. Capturou um rival, tirou carta também e joga de novo. Dá pra segurar 3 e usar 1 por vez, sempre antes de jogar o dado.
 
 Na partida também tem reação em emoji, chat de texto e voz. A voz vai direto de um celular para o outro (WebRTC); o banco só carrega os recados para eles se acharem.
 

@@ -967,7 +967,7 @@
     var h = '<h2>Como joga</h2><div class="rules">' +
       '<p><b>Objetivo.</b> Dar a volta no tabuleiro e levar todas as suas peças pro centro antes dos outros.</p>' +
       '<p><b>Dado.</b> Você anda o que tirar. Com 6 você pode tirar peça da base e ainda joga de novo.</p>' +
-      '<p><b>Captura.</b> Caiu em cima de um rival, ele volta pra base e você ganha uma carta. Nas casas com estrela ninguém é capturado.</p>' +
+      '<p><b>Captura.</b> Caiu em cima de um rival, ele volta pra base, você ganha uma carta e joga de novo. Nas casas com estrela ninguém é capturado.</p>' +
       '<p><b>Cartas.</b> Parou numa casa preta com interrogação, tirou carta. Dá pra segurar 3 e usar 1 por vez, sempre antes de jogar o dado.</p>' +
       '<p><b>Chegada.</b> Precisa do número exato pra entrar no centro. Cada peça que chega dá mais uma jogada.</p></div>' +
       '<span class="label">As cartas</span><div class="clist">';
