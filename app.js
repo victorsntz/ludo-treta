@@ -466,9 +466,7 @@
         el.setAttribute('class', 'pc'); el.dataset.k = it.k; el.dataset.i = it.i;
         var shape = '<ellipse cy="3.4" rx="3.6" ry="1.25"/><path d="M-3.1 3.4Q-2.8 .6-1.3-1L1.3-1Q2.8 .6 3.1 3.4Z"/><circle cy="-2.9" r="2.9"/>';
         el.innerHTML = '<circle r="6.5" fill="transparent"/><g class="in"><g class="sh" transform="translate(0 1)">' + shape + '</g><g class="body" fill="' + COLORS[it.k] + '">' + shape + '</g>' +
-          '<g class="eyes" style="animation-delay:-' + (Math.random() * 4).toFixed(2) + 's"><circle class="eye" cx="-1.15" cy="-3.35" r="1.05"/><circle class="eye" cx="1.15" cy="-3.35" r="1.05"/>' +
-          '<circle class="pup" cx="-.95" cy="-3.25" r=".5"/><circle class="pup" cx="1.35" cy="-3.25" r=".5"/></g>' +
-          '<path class="mouth" d="M-.85-1.7Q0-.95 .85-1.7"/><ellipse class="maw" cy="-1.5" rx="1.4" ry="1.05"/></g><circle class="shield" cy="-.4" r="5.6"/><circle class="ring" cy="-.4" r="5.6"/>';
+          '<ellipse class="shine" cx="-1" cy="-3.9" rx="1" ry=".7"/><ellipse class="maw" cy="-1.5" rx="1.4" ry="1.05"/></g><circle class="shield" cy="-.4" r="5.6"/><circle class="ring" cy="-.4" r="5.6"/>';
         el.style.transform = tf; layer.appendChild(el); pcEl[id] = el;
       } else if (was !== undefined && was !== it.p && !fresh) {
         if (it.p === null) victims.push(el);
