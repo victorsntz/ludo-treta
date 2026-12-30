@@ -290,7 +290,10 @@
   }
 
   /* ---------- geometria do tabuleiro (150 x 150, casa de 10) ---------- */
-  function rot(x, y, k) { return k === 0 ? [x, y] : k === 1 ? [150 - y, x] : k === 2 ? [150 - x, 150 - y] : [y, 150 - x]; }
+  /* VR gira a vista em quartos de volta: cada celular mostra a própria casinha no canto inferior esquerdo.
+     O jogo é o mesmo pra todos, só muda o ângulo de quem olha. */
+  var VR = 0;
+  function rot(x, y, k) { k = (k + VR) % 4; return k === 0 ? [x, y] : k === 1 ? [150 - y, x] : k === 2 ? [150 - x, 150 - y] : [y, 150 - x]; }
   function sqXY(g) {
     var k = Math.floor(g / 13), i = g % 13, c, r;
     if (i < 6) { c = -1; r = i; } else if (i === 6) { c = 0; r = 5; } else { c = 1; r = 12 - i; }
@@ -389,6 +392,8 @@
 
   var pcEl = {}, shown = {}, STEP = 135;
   function renderGame() {
+    var seat = mySeat(), vr = seat >= 0 ? (6 - seat) % 4 : 0;
+    if (vr !== VR) { VR = vr; ui.view = null; }   // mudou o ângulo: redesenha o tabuleiro
     if (ui.view !== 'game') {
       ui.view = 'game'; pcEl = {}; shown = {};
       view.innerHTML = '<section class="game"><div class="players" id="players"></div>' +
