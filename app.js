@@ -264,8 +264,8 @@
     if (!S || !S.seats[k] || typeof text !== 'string') return;
     chat.log.push({ k: k, name: seatName(k), t: text.slice(0, 120) });
     if (chat.log.length > 60) chat.log.shift();
-    if (ui.sheet === 'chat') return chatList();
-    if (quiet) return;
+    chatList();
+    if (ui.sheet === 'chat' || quiet || (ui.view === 'game' && wide())) return;
     if (k !== mySeat()) {
       chat.unread++; updChatBtn(); SND.msg();
       var b = document.createElement('div'), who = document.createElement('b'), tx = document.createElement('span');
@@ -278,8 +278,10 @@
     var b = $('btnChat'); if (!b) return;
     b.innerHTML = '💬' + (chat.unread ? '<em>' + Math.min(chat.unread, 9) + '</em>' : '');
   }
-  function chatList() {
-    var box = $('chatLog'); if (!box) return;
+  function wide() { return window.matchMedia && window.matchMedia('(min-width: 900px)').matches; }
+  function chatList() { ['chatLog', 'sideLog'].forEach(chatFill); }
+  function chatFill(id) {
+    var box = $(id); if (!box) return;
     box.innerHTML = '';
     if (!chat.log.length) { var e = document.createElement('p'); e.className = 'hint'; e.textContent = 'Ninguém falou nada ainda. Começa a provocação.'; box.appendChild(e); }
     chat.log.forEach(function (m) {
@@ -292,12 +294,13 @@
   function chatSheet() {
     chat.unread = 0; updChatBtn();
     openSheet('chat', '<h2>Chat da mesa</h2><div class="chatlog" id="chatLog"></div>' +
-      '<div class="row"><input id="chatIn" class="field grow" maxlength="80" autocomplete="off" enterkeyhint="send" placeholder="Fala aí"><button class="btn pri" data-act="say">Enviar</button></div>' +
+      '<div class="row"><input id="chatIn" class="field grow" maxlength="80" autocomplete="off" enterkeyhint="send" placeholder="Fala aí"><button class="btn pri" data-act="say" data-in="chatIn">Enviar</button></div>' +
       '<button class="btn sm" data-act="close">Fechar</button>');
     chatList();
   }
-  function chatSend() {
-    var el = $('chatIn'), me = mySeat(), now = Date.now(); if (!el || me < 0) return;
+  function chatSend(id) {
+    var el = $(id || 'chatIn'), me = mySeat(), now = Date.now(); if (!el) return;
+    if (me < 0) return toast('Só quem está na mesa manda mensagem.');
     var t = el.value.replace(/\s+/g, ' ').trim().slice(0, 80);
     if (!t || now - (ui.sayAt || 0) < 700) return;
     if (EMOJIS.indexOf(t) >= 0) t += ' ';
@@ -600,7 +603,10 @@
         '<div class="boardwrap"><svg id="board" viewBox="-3 -3 156 159" role="img" aria-label="Tabuleiro">' + boardSVG() + '</svg></div>' +
         '<div class="panel"><div class="timer" id="timer" hidden></div><div class="status" id="status"></div><div class="play"><button class="die" id="die" data-act="roll" aria-label="Jogar o dado"></button><div class="hand" id="hand"></div></div>' +
         '<div class="react" id="react"><button id="btnVoice" class="voice off" data-act="voice" aria-label="Entrar na voz">🎙️</button>' + EMOJIS.map(function (e) { return '<button data-act="fx" data-e="' + e + '" aria-label="Mandar ' + e + '">' + e + '</button>'; }).join('') +
-        '<button id="btnChat" class="chatbtn" data-act="chat" aria-label="Abrir o chat">💬</button></div></div></section>';
+        '<button id="btnChat" class="chatbtn" data-act="chat" aria-label="Abrir o chat">💬</button></div></div>' +
+        '<aside class="side" id="side"><span class="label">Chat da mesa</span><div class="chatlog" id="sideLog"></div>' +
+        '<div class="row"><input id="sideIn" class="field grow" maxlength="80" autocomplete="off" enterkeyhint="send" placeholder="Fala aí"><button class="btn pri" data-act="say" data-in="sideIn">Enviar</button></div></aside></section>';
+      chatList();
       restartTimer();
     }
     $('react').hidden = mySeat() < 0;
@@ -1019,7 +1025,7 @@
     else if (a === 'fx') sendFx(b.dataset.e);
     else if (a === 'voice') voiceToggle();
     else if (a === 'chat') chatSheet();
-    else if (a === 'say') chatSend();
+    else if (a === 'say') chatSend(b.dataset.in);
     else if (a === 'card') cardSheet(+b.dataset.hi);
     else if (a === 'use') startUse(+b.dataset.hi);
     else if (a === 'num') useCard(+b.dataset.hi, { n: +b.dataset.n });
@@ -1033,7 +1039,7 @@
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter') return;
-    if (e.target.id === 'chatIn') return chatSend();
+    if (e.target.id === 'chatIn' || e.target.id === 'sideIn') return chatSend(e.target.id);
     if (e.target.id === 'codeIn') enterRoom(e.target.value);
     else if (e.target.id === 'nameIn') { var b = view.querySelector('[data-act="create"],[data-act="join"]'); if (b) b.click(); }
   });
