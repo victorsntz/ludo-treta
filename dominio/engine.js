@@ -31,18 +31,23 @@
   var ADJ = WORLD.adj, BRIDGES = WORLD.links;
   var NT = T.length, HAND_MAX = 5, NREG = Object.keys(REGIONS).length;
 
-  /* Cartas: três naipes e um coringa. Três iguais ou três diferentes viram tropas. */
+  /* Cartas: três símbolos e um coringa. Três iguais ou três diferentes viram tropas.
+     Com terrCards ligado no modo, cada carta também traz um território: ela é um texto como 'a12' (símbolo a, território 12),
+     e quem troca uma carta de um território que é seu ganha 2 tropas a mais nele. O coringa é só 'w'. */
   var CARDS = {
-    a: { n: 'Boteco',  e: '🍺', w: 30 },
-    b: { n: 'Pagode',  e: '🎸', w: 30 },
-    c: { n: 'Pelada',  e: '⚽', w: 30 },
-    w: { n: 'Coringa', e: '🃏', w: 10 }
+    a: { n: 'Estrela',  e: '★', w: 30 },
+    b: { n: 'Losango',  e: '◆', w: 30 },
+    c: { n: 'Hexágono', e: '⬢', w: 30 },
+    w: { n: 'Coringa',  e: '🃏', w: 10 }
   };
+  var TERR_BONUS = 2;
+  function cardSym(c) { return c.charAt(0); }
+  function cardTerr(c) { return c.length > 1 ? +c.slice(1) : -1; }
 
   /* Os dois modos de jogo. Tudo que muda a duração da partida mora aqui.
      cap: teto de rodadas (0 = sem teto) · atk/def: máximo de dados · div/min: reforço = territórios / div, no mínimo min
      start: tropas por território no começo · adv: máximo de tropas que entram num território conquistado (0 = quantos dados o ataque jogou)
-     trade/tradeStep: quanto vale cada troca de cartas · capBonus: tropas a mais por capital controlada · goal: metas por número de jogadores
+     trade/tradeStep: quanto vale cada troca de cartas · terrCards: cartas com território (+2 tropas se o território for seu) · capBonus: tropas a mais por capital controlada · goal: metas por número de jogadores
      pool: baralho de objetivos (min = mínimo de jogadores pra carta entrar; n = meta própria da carta) */
   var MODES = {
     rapida: {
@@ -101,6 +106,21 @@
     var r = rng() * total;
     for (i = 0; i < ids.length; i++) { r -= CARDS[ids[i]].w; if (r < 0) return ids[i]; }
     return ids[0];
+  }
+  /* Baralho de territórios: uma carta por território, símbolos divididos por igual, mais dois coringas. */
+  function buildDeck(rng) {
+    var d = T.map(function (t, i) { return 'abc'.charAt(i % 3) + i; });
+    d.push('w', 'w');
+    return shuffle(d, rng);
+  }
+  function drawCard(s, rng) {
+    if (!cfg(s).terrCards) return randomCard(rng);
+    if (!s.deck || !s.deck.length) {   // acabou o monte: as cartas já trocadas voltam embaralhadas
+      var held = {}; s.hands.forEach(function (h) { h.forEach(function (c) { held[c] = (held[c] || 0) + 1; }); });
+      s.deck = shuffle((s.discard && s.discard.length ? s.discard : buildDeck(rng)).filter(function (c) { if (held[c]) { held[c]--; return false; } return true; }), rng);
+      s.discard = [];
+    }
+    return s.deck.length ? s.deck.pop() : randomCard(rng);
   }
   function shuffle(a, rng) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)), x = a[i]; a[i] = a[j]; a[j] = x; } return a; }
 
@@ -190,6 +210,7 @@
     s.hands = [[], [], [], []];
     s.log = []; s.logId = 0; s.turns = 0; s.bid = 0; s.battle = null; s.trades = 0;
     s.round = 1; s.first = first; s.cap = capOf(c, np); s.scores = null; s.away = [0, 0, 0, 0];
+    s.deck = c.terrCards ? buildDeck(rng) : null; s.discard = [];
     s.rank = []; s.winner = null; s.why = null; s.phase = 'play';
     s.turn = first;
     say(s, 'Valendo! Na primeira rodada todo mundo só reforça. ' + nm(s, first) + ' começa.');
@@ -206,7 +227,7 @@
 
   function endTurn(s, rng) {
     var k = s.turn, pos = function (x) { return (x - s.first + 4) % 4; };
-    if (s.conquered && s.hands[k].length < HAND_MAX) { s.hands[k].push(randomCard(rng)); say(s, nm(s, k) + ' ganhou uma carta pela conquista.'); }
+    if (s.conquered && s.hands[k].length < HAND_MAX) { s.hands[k].push(drawCard(s, rng)); say(s, nm(s, k) + ' ganhou uma carta pela conquista.'); }
     s.turns++;
     var al = alive(s), nx = k;
     for (var i = 1; i <= 4; i++) { var x = (k + i) % 4; if (al.indexOf(x) >= 0) { nx = x; break; } }
@@ -253,7 +274,7 @@
   function bestSet(hand) {
     var best = null, bw = 9;
     for (var a = 0; a < hand.length; a++) for (var b = a + 1; b < hand.length; b++) for (var c = b + 1; c < hand.length; c++) {
-      var ks = [hand[a], hand[b], hand[c]].filter(function (x) { return x !== 'w'; }), w = 3 - ks.length;
+      var ks = [hand[a], hand[b], hand[c]].map(cardSym).filter(function (x) { return x !== 'w'; }), w = 3 - ks.length;
       var same = ks.every(function (x) { return x === ks[0]; }), diff = ks.length === ks.filter(function (x, i) { return ks.indexOf(x) === i; }).length;
       if ((same || diff) && w < bw) { best = [a, b, c]; bw = w; }
     }
@@ -267,9 +288,14 @@
   function tradeNow(s, k) {
     var set = bestSet(s.hands[k]); if (!set) return false;
     var v = tradeValue(s);
-    set.reverse().forEach(function (i) { s.hands[k].splice(i, 1); });
+    var extra = [];
+    set.reverse().forEach(function (i) {
+      var c = s.hands[k].splice(i, 1)[0], t = cardTerr(c);
+      if (s.discard) s.discard.push(c);
+      if (t >= 0 && s.terr[t].o === k) { s.terr[t].a += TERR_BONUS; extra.push(T[t].s); }   // carta de um território que é seu: tropas a mais nele
+    });
     s.pool += v; s.trades = (s.trades || 0) + 1;
-    say(s, nm(s, k) + ' trocou 3 cartas por ' + v + ' tropas.');
+    say(s, nm(s, k) + ' trocou 3 cartas por ' + v + ' tropas' + (extra.length ? ', mais ' + TERR_BONUS + ' em ' + extra.join(' e ') : '') + '.');
     return true;
   }
   function trade(s) { return canTrade(s, s.turn) ? tradeNow(s, s.turn) : false; }
@@ -423,7 +449,7 @@
     cfg: cfg, active: active, alive: alive, count: count, armies: armies, income: income, capitals: capitals, score: score, ownsRegion: ownsRegion, firstRound: firstRound,
     objText: objText, objProgress: objProgress, objDone: objDone,
     newRoom: newRoom, newGame: newGame,
-    bestSet: bestSet, tradeValue: tradeValue, canTrade: canTrade, trade: trade,
+    cardSym: cardSym, cardTerr: cardTerr, TERR_BONUS: TERR_BONUS, bestSet: bestSet, tradeValue: tradeValue, canTrade: canTrade, trade: trade,
     place: place, unplace: unplace, confirm: confirm, canAttack: canAttack, attack: attack, advance: advance, toMove: toMove, pass: pass,
     movable: movable, canFortify: canFortify, fortify: fortify, timeout: timeout
   };

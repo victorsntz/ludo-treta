@@ -7,7 +7,7 @@
   var E = window.DominioEngine;
   // Capitais ligadas nos dois modos: +1 tropa por turno pra quem controla cada uma.
   // (Fica aqui, e não no engine, só enquanto a afinação do modo Rápido roda em cima do engine sem capitais.)
-  Object.keys(E.MODES).forEach(function (m) { E.MODES[m].capBonus = 1; });
+  Object.keys(E.MODES).forEach(function (m) { E.MODES[m].capBonus = 1; E.MODES[m].terrCards = true; });   // cartas com território, mesma ressalva
   var CFG = {
     url: 'https://stcskyelzuynfnmdrnth.supabase.co',
     key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN0Y3NreWVsenV5bmZubWRybnRoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAyNTc1MTcsImV4cCI6MjEwNTgzMzUxN30.NAMhdQBdFi1GdM9QUYAaCzpPwNZgZAJvaietjLIi2-A'
@@ -513,8 +513,8 @@
     var me = N.seats.findIndex(function (x) { return x && x.pid === ME; });
     if (N.battle && (!P.battle || P.battle.id !== N.battle.id)) battlePop(N);
     if (me >= 0 && (N.trades || 0) === (P.trades || 0) && N.hands[me].length > P.hands[me].length) {
-      var c = E.CARDS[N.hands[me][N.hands[me].length - 1]];
-      toast('Você ganhou uma carta: ' + c.e + ' ' + c.n);
+      var cid = N.hands[me][N.hands[me].length - 1], c = E.CARDS[E.cardSym(cid)], ct = E.cardTerr(cid);
+      toast('Você ganhou uma carta: ' + c.e + ' ' + c.n + (ct >= 0 ? ' · ' + E.T[ct].s : ''));
     }
     var no = (N.out || []).length, po = (P.out || []).length;
     if (no > po) { var o = N.out[no - 1]; if (o.k === me) banner('VOCÊ CAIU'); else toast(N.seats[o.k].name + ' foi varrido do mapa.'); }
@@ -946,16 +946,46 @@
     ph.innerHTML = '<div class="steps" style="--tc:' + COLORS[S.turn] + '">' + p + '</div>' + fwd;
   }
 
+  /* Os três símbolos das cartas, desenhados: estrela, losango e hexágono. */
+  var SYM = {
+    a: '<svg viewBox="0 0 24 24" class="sy sa"><path d="M12 2.5l2.9 6.2 6.6.8-4.9 4.6 1.3 6.6L12 17.4 6.1 20.7l1.3-6.6L2.5 9.5l6.6-.8z"/></svg>',
+    b: '<svg viewBox="0 0 24 24" class="sy sb"><path d="M12 2l8.2 10L12 22 3.8 12z"/></svg>',
+    c: '<svg viewBox="0 0 24 24" class="sy sc"><path d="M12 2.2l8.5 4.9v9.8L12 21.8l-8.5-4.9V7.1z"/></svg>',
+    w: '<svg viewBox="0 0 24 24" class="sy sw"><path class="p1" d="M7.5 3l1.5 3.2 3.4.4-2.5 2.4.7 3.4-3.1-1.7-3.1 1.7.7-3.4L2.6 6.6 6 6.2z"/><path class="p2" d="M17 3.5l4 4.8-4 4.8-4-4.8z"/><path class="p3" d="M12 13l4.3 2.5v5L12 23l-4.3-2.5v-5z"/></svg>'
+  };
+  function cardHTML(c, me, inSet) {
+    var sy = E.cardSym(c), t = E.cardTerr(c), own = t >= 0 && me >= 0 && S && S.terr && S.terr[t].o === me;
+    return '<span class="cd s-' + sy + (inSet ? ' set' : '') + (own ? ' own' : '') + '" title="' + E.CARDS[sy].n + (t >= 0 ? ' · ' + E.T[t].n + (own ? ' · é seu: +' + E.TERR_BONUS + ' tropas nele ao trocar' : '') : ' · vale por qualquer símbolo') + '">' +
+      SYM[sy] + '<small>' + (t >= 0 ? E.T[t].s : 'Coringa') + '</small>' + (own ? '<b>+' + E.TERR_BONUS + '</b>' : '') + '</span>';
+  }
   function updHand() {
     var me = mySeat(), el = $('hand'), h = '<div class="cards">';
     if (me < 0) { el.innerHTML = '<span class="hint">Você está assistindo.</span>'; return; }
-    for (var i = 0; i < E.HAND_MAX; i++) {
-      var c = S.hands[me][i];
-      h += c ? '<span class="cd" title="' + E.CARDS[c].n + '">' + E.CARDS[c].e + '</span>' : '<span class="cd slot"></span>';
+    var hand = S.hands[me], set = E.bestSet(hand) || [], ok = E.canTrade(S, me);
+    for (var i = 0; i < E.HAND_MAX; i++) h += hand[i] ? cardHTML(hand[i], me, set.indexOf(i) >= 0) : '<span class="cd slot"></span>';
+    el.innerHTML = h + '</div><div class="handbtns"><button class="btn sm' + (ok ? ' pri' : '') + '" data-act="trade"' + (ok ? '' : ' disabled') +
+      ' title="' + (set.length ? (ok ? 'Troca as 3 cartas marcadas' : 'Você tem um trio. Dá pra trocar no começo da sua vez, no reforço') : 'Junte 3 cartas iguais ou 3 diferentes') + '">Trocar <b>+' + E.tradeValue(S) + '</b></button>' +
+      '<button class="btn sm" data-act="cardhelp" aria-label="Como funcionam as cartas">Cartas ?</button><button class="btn sm dark" data-act="obj">🎯 Objetivo</button></div>';
+  }
+  /* Explicação das cartas, com as figuras e a tabela de quanto vale cada troca. */
+  function cardSheet() {
+    var me = mySeat(), n = (S && S.trades) || 0, c = S ? E.cfg(S) : E.MODES.rapida, vals = [], i;
+    for (i = 0; i < Math.max(8, n + 3); i++) vals.push(i < c.trade.length ? c.trade[i] : c.trade[c.trade.length - 1] + c.tradeStep * (i - c.trade.length + 1));
+    var fig = function (a, b, d) { return '<span class="cd s-' + a + '">' + SYM[a] + '</span><span class="cd s-' + b + '">' + SYM[b] + '</span><span class="cd s-' + d + '">' + SYM[d] + '</span>'; };
+    var h = '<h2>As cartas</h2><div class="rules">' +
+      '<p><b>1. Como ganha.</b> Conquistou pelo menos um território na sua vez, leva uma carta quando passa a vez. É uma só por vez, não importa quantos conquistou. Quem elimina um jogador fica com as cartas dele.</p>' +
+      '<p><b>2. O que tem na carta.</b> Um símbolo (estrela, losango ou hexágono) e um território. O coringa vale por qualquer símbolo.</p>' +
+      '<p><b>3. Como troca.</b> Juntou um trio, troca por tropas no começo da sua vez, na hora do reforço. Valem dois tipos de trio:</p>' +
+      '<div class="fig col"><div class="trio"><i>3 iguais</i>' + fig('a', 'a', 'a') + '</div><div class="trio"><i>3 diferentes</i>' + fig('a', 'b', 'c') + '</div><div class="trio"><i>com coringa</i>' + fig('b', 'w', 'b') + '</div></div>' +
+      '<p><b>4. Quanto vale.</b> Cada troca feita na partida, por qualquer jogador, vale mais que a anterior:</p><div class="fig vals">';
+    vals.forEach(function (v, k) { h += '<span class="tv' + (k < n ? ' done' : k === n ? ' next' : '') + '">' + v + '</span>'; });
+    h += '</div><p class="hint">' + (S && S.phase === 'play' ? 'Já foram ' + n + ' trocas nesta partida. A próxima vale ' + E.tradeValue(S) + ' tropas.' : 'A primeira troca da partida vale ' + c.trade[0] + ' tropas.') + '</p>' +
+      '<p><b>5. Bônus do território.</b> Se uma das cartas trocadas for de um território que é seu, ele ganha ' + E.TERR_BONUS + ' tropas a mais na hora. Essas cartas aparecem marcadas com +' + E.TERR_BONUS + '.</p>' +
+      '<p><b>6. Limite.</b> Dá pra segurar até ' + E.HAND_MAX + ' cartas. Chegou nisso, o jogo troca sozinho no começo da sua vez.</p></div>';
+    if (S && S.phase === 'play' && me >= 0 && S.hands[me].length) {
+      h += '<span class="label">Suas cartas agora</span><div class="cards big">' + S.hands[me].map(function (x, k) { return cardHTML(x, me, (E.bestSet(S.hands[me]) || []).indexOf(k) >= 0); }).join('') + '</div>';
     }
-    var ok = E.canTrade(S, me);
-    el.innerHTML = h + '</div><button class="btn sm' + (ok ? ' pri' : '') + '" data-act="trade"' + (ok ? '' : ' disabled') + ' title="Três cartas iguais ou três diferentes viram tropas, na hora do reforço">Trocar +' + E.tradeValue(S) + '</button>' +
-      '<button class="btn sm dark" data-act="obj">🎯 Objetivo</button>';
+    openSheet('cards', h + '<button class="btn pri" data-act="close">Entendi</button>');
   }
 
   function terrInfo(i) {
@@ -1163,7 +1193,7 @@
   }
   function chipN(n, k) { return '<span class="tk" style="background:' + COLORS[k] + '">' + n + '</span>'; }
   function rulesSheet() {
-    var C = E.CARDS, cd = function (x) { return '<span class="cd">' + C[x].e + '</span>'; };
+    var cd = function (x) { return '<span class="cd s-' + x + '">' + SYM[x] + '</span>'; };
     var h = '<h2>Como joga</h2><div class="rules">' +
       '<p><b>Objetivo.</b> Cada um recebe um objetivo secreto. Quem cumprir o seu primeiro vence na hora. Ficar sozinho no mapa também vale.</p>' +
       '<p><b>Sua vez tem 3 partes,</b> nessa ordem: reforço, ataque e remanejamento.</p>' +
@@ -1182,7 +1212,7 @@
       '<p><b>Remanejamento.</b> No fim da vez, mova tropas entre territórios seus que sejam vizinhos. Cada tropa só anda uma vez por turno.</p>' +
       '<div class="fig">' + chipN(6, 0) + '<i>→ manda 4 →</i>' + chipN(1, 0) + '<i>fica</i>' + chipN(2, 0) + chipN(5, 0) + '</div>' +
 
-      '<p><b>Cartas.</b> Conquistou pelo menos um território na vez, ganha uma carta. Três iguais ou três diferentes viram tropas na hora do reforço. O coringa vale por qualquer uma. Com 5 na mão, a troca é automática.</p>' +
+      '<p><b>Cartas.</b> Conquistou pelo menos um território na vez, ganha uma carta. Cada carta tem um símbolo e um território. Três símbolos iguais ou três diferentes viram tropas na hora do reforço, e o coringa vale por qualquer um. Se a carta for de um território seu, ele ganha ' + E.TERR_BONUS + ' tropas a mais. Com 5 na mão, a troca é automática. O botão “Cartas ?” no painel explica tudo com a tabela de valores.</p>' +
       '<div class="fig col"><div class="trio">' + cd('a') + cd('a') + cd('a') + '<i>ou</i>' + cd('a') + cd('b') + cd('c') + '<i>ou</i>' + cd('a') + cd('w') + cd('a') + '</div>' +
       '<span class="cap">Cada troca vale mais que a anterior: 4, 6, 8, 10, 12, 15 e daí de 5 em 5.</span></div>' +
 
@@ -1242,6 +1272,7 @@
     else if (a === 'chat') chatSheet();
     else if (a === 'say') chatSend(b.dataset.in);
     else if (a === 'obj') objSheet();
+    else if (a === 'cardhelp') cardSheet();
     else if (a === 'zoomin') { var bw = $('board').getBoundingClientRect(); zoomAt(bw.left + bw.width / 2, bw.top + bw.height / 2, 1.6); }
     else if (a === 'zoomout') { cam.k = 1; cam.x = 0; cam.y = 0; applyCam(); }
     else if (a === 'mode') { ui.mode = ui.mode === 'dono' ? 'cont' : 'dono'; store.set('dom_mode', ui.mode); updMap(); }
