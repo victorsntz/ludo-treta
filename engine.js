@@ -51,7 +51,7 @@
     return {
       phase: 'lobby', host: pid,
       seats: [{ pid: pid, name: name }, null, null, null],
-      opts: { pieces: 4 }
+      opts: { pieces: 4 }, wins: [0, 0, 0, 0]
     };
   }
 
@@ -62,6 +62,7 @@
     s.shields = [[], [], [], []];
     s.frozen = [0, 0, 0, 0];
     s.log = []; s.logId = 0;
+    if (!s.wins) s.wins = [0, 0, 0, 0];
     act.forEach(function (k) {
       for (var i = 0; i < n; i++) s.pieces[k].push(null); // todo mundo começa dentro da casinha
       s.hands[k].push(randomCard(rng));
@@ -110,6 +111,15 @@
     endTurn(s, s.roll === 6 || s.extra);
   }
 
+  /* Tempo esgotado: o jogo joga por quem está na vez. */
+  function timeout(s, rng) {
+    var name = nm(s, s.turn);
+    if (s.step === 'roll') roll(s, 1 + Math.floor(rng() * 6));
+    say(s, name + ' dormiu no ponto. O jogo jogou no lugar.');
+    var L = legalMoves(s);
+    if (L.length) move(s, L[Math.floor(rng() * L.length)], rng); else pass(s);
+  }
+
   function skip(s) {
     say(s, 'A vez de ' + nm(s, s.turn) + ' foi pulada.');
     endTurn(s, false);
@@ -126,6 +136,8 @@
       again = true;
       if (s.pieces[k].every(function (x) { return x === GOAL; })) {
         s.phase = 'over'; s.winner = k; s.step = 'roll'; s.roll = null;
+        if (!s.wins) s.wins = [0, 0, 0, 0];
+        s.wins[k]++;
         say(s, name + ' levou todo mundo pra casa e venceu!');
         return true;
       }
@@ -225,7 +237,7 @@
     start: start, gsq: gsq, onTrack: onTrack, isSafe: isSafe, isCardSq: isCardSq,
     active: active, shielded: shielded,
     newRoom: newRoom, newGame: newGame, legalMoves: legalMoves,
-    roll: roll, pass: pass, skip: skip, move: move,
+    roll: roll, pass: pass, skip: skip, timeout: timeout, move: move,
     targets: targets, playable: playable, playCard: playCard
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

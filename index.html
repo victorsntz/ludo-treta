@@ -121,11 +121,11 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .pcs .pc.hopping{transition:transform .12s linear}
 .pcs .pc.ouch{transition:transform .6s cubic-bezier(.45,-.35,.6,1)}
 .pc .in{transform-box:fill-box;transform-origin:50% 100%}
-.pc .body{stroke:var(--ink);stroke-width:.9}
+.pc .body{stroke:var(--ink);stroke-width:.7;stroke-linejoin:round}
 .pc .sh{fill:var(--ink);opacity:.9}
-.pc .eye{fill:#fff;stroke:var(--ink);stroke-width:.3}
+.pc .eye{fill:#fff;stroke:var(--ink);stroke-width:.25}
 .pc .pup{fill:var(--ink)}
-.pc .mouth{fill:none;stroke:var(--ink);stroke-width:.45;stroke-linecap:round}
+.pc .mouth{fill:none;stroke:var(--ink);stroke-width:.38;stroke-linecap:round}
 .pc .eyes{transform-box:fill-box;transform-origin:center;animation:blink 4.2s infinite}
 .pc .ring{fill:none;stroke:var(--ink);stroke-width:1.1;opacity:0}
 .pc .shield{fill:none;stroke:var(--ink);stroke-width:.9;stroke-dasharray:1.6 1.2;opacity:0}
@@ -171,6 +171,20 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .clist{display:grid;gap:6px}
 .clist div{display:flex;gap:9px;align-items:baseline;font-size:14px}
 .clist b{white-space:nowrap}
+.timer{height:9px;border:2px solid var(--ink);border-radius:999px;overflow:hidden;background:#fff}
+.timer i{display:block;height:100%;background:var(--tc,var(--ink));transform-origin:left center;animation:drain 30s linear forwards}
+@keyframes drain{to{transform:scaleX(0)}}
+.react{display:flex;gap:6px;justify-content:space-between}
+.react button{flex:1;border:var(--line);border-radius:999px;background:#fff;font-size:19px;line-height:1;padding:5px 0;box-shadow:0 2px 0 var(--ink)}
+.react button:active{transform:translateY(2px);box-shadow:none}
+.wins{font-size:13px;font-weight:800;white-space:nowrap}
+#fx{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:15}
+.fxbig{position:absolute;display:flex;flex-direction:column;align-items:center;gap:2px;transform:translate(-50%,-50%);animation:fxbig 1.9s ease-out forwards}
+.fxbig .em{font-size:92px;line-height:1;filter:drop-shadow(0 4px 0 var(--ink))}
+.fxbig .who{border:var(--line);border-radius:999px;padding:2px 10px;font-weight:800;font-size:14px;color:var(--ink);white-space:nowrap}
+.fxp{position:absolute;bottom:-50px;line-height:1;animation:fxrise 1.8s ease-in forwards}
+@keyframes fxbig{0%{transform:translate(-50%,-50%) scale(.2) rotate(-20deg);opacity:0}12%{transform:translate(-50%,-50%) scale(1.25) rotate(8deg);opacity:1}24%{transform:translate(-50%,-50%) scale(1) rotate(-4deg)}80%{transform:translate(-50%,-50%) scale(1) rotate(3deg);opacity:1}100%{transform:translate(-50%,-70%) scale(1.1);opacity:0}}
+@keyframes fxrise{0%{transform:translateY(0) rotate(0);opacity:1}100%{transform:translateY(-105vh) rotate(40deg);opacity:.2}}
 #toast{position:fixed;left:50%;top:14px;transform:translate(-50%,-160%);background:var(--ink);color:var(--paper);border-radius:999px;padding:9px 16px;font-weight:800;font-size:14px;
   transition:transform .25s;z-index:20;max-width:92vw;text-align:center;pointer-events:none}
 #toast.show{transform:translate(-50%,0)}
@@ -191,6 +205,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
   <main id="view"></main>
 </div>
 <div id="sheet" hidden><div class="box" id="sheetBox"></div></div>
+<div id="fx" aria-hidden="true"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="engine.js"></script>
 <script src="app.js"></script>

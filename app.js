@@ -55,6 +55,15 @@
     use: function () { tone(300, 0, 0.24, 'square', 0.1, 1300); },
     ice: function () { tone(1900, 0, 0.28, 'sine', 0.14, 900); tone(2500, 0.06, 0.22, 'sine', 0.09, 1200); },
     turn: function () { tone(660, 0, 0.13, 'sine', 0.22); tone(990, 0.14, 0.22, 'sine', 0.22); },
+    tick: function () { tone(1200, 0, 0.05, 'square', 0.12); },
+    fx: {
+      '😂': function () { [0, 1, 2, 3, 4].forEach(function (i) { tone(i % 2 ? 560 : 720, i * 0.11, 0.09, 'square', 0.12, i % 2 ? 480 : 640); }); },
+      '💀': function () { tone(230, 0, 0.7, 'sawtooth', 0.16, 55); tone(115, 0.05, 0.7, 'square', 0.08, 40); },
+      '🤡': function () { tone(330, 0, 0.13, 'square', 0.15); tone(247, 0.16, 0.26, 'square', 0.15); },
+      '🙏': function () { [523, 659, 784].forEach(function (f) { tone(f, 0, 0.7, 'sine', 0.12); }); },
+      '😡': function () { tone(120, 0, 0.5, 'sawtooth', 0.2, 70); rattle(0, 0.3, 0.3); },
+      '🔥': function () { rattle(0, 0.5, 0.5); tone(200, 0, 0.5, 'triangle', 0.14, 950); }
+    },
     win: function () { [523, 659, 784, 1047, 784, 1047].forEach(function (f, i) { tone(f, i * 0.13, 0.24, 'triangle', 0.24); }); }
   };
   /* Compara o estado de antes com o de agora e toca o que aconteceu. */
@@ -85,13 +94,15 @@
     opt.cache = 'no-store';
     return fetch(CFG.url + '/rest/v1/ludo_rooms' + path, opt);
   }
+  var LS = function (code) { return JSON.parse(localStorage.getItem('ludo_room_' + code) || 'null'); };
   var Net = LOCAL ? {
-    load: async function (code, since) { var r = JSON.parse(localStorage.getItem('ludo_room_' + code) || 'null'); return r && r.version > since ? r : null; },
-    create: async function (code, state) { if (localStorage.getItem('ludo_room_' + code)) return false; localStorage.setItem('ludo_room_' + code, JSON.stringify({ version: 0, state: state })); return true; },
-    save: async function (code, state, v) { var r = JSON.parse(localStorage.getItem('ludo_room_' + code) || 'null'); if (!r || r.version !== v) return false; localStorage.setItem('ludo_room_' + code, JSON.stringify({ version: v + 1, state: state })); return true; }
+    load: async function (code, since, fxSince) { var r = LS(code); return r && (r.version > since || (r.fxv || 0) > fxSince) ? r : null; },
+    create: async function (code, state) { if (LS(code)) return false; localStorage.setItem('ludo_room_' + code, JSON.stringify({ version: 0, state: state, fxv: 0, fx: [] })); return true; },
+    save: async function (code, state, v) { var r = LS(code); if (!r || r.version !== v) return false; r.version = v + 1; r.state = state; localStorage.setItem('ludo_room_' + code, JSON.stringify(r)); return true; },
+    react: async function (code, seat, e) { var r = LS(code); if (!r) return; r.fxv = (r.fxv || 0) + 1; r.fx = (r.fx || []).concat([{ n: r.fxv, k: seat, e: e }]).slice(-8); localStorage.setItem('ludo_room_' + code, JSON.stringify(r)); }
   } : {
-    load: async function (code, since) {
-      var r = await api('?code=eq.' + code + '&version=gt.' + since + '&select=version,state');
+    load: async function (code, since, fxSince) {
+      var r = await api('?code=eq.' + code + '&or=(version.gt.' + since + ',fxv.gt.' + fxSince + ')&select=version,state,fxv,fx');
       if (!r.ok) throw new Error('rede ' + r.status);
       var rows = await r.json(); return rows[0] || null;
     },
@@ -108,11 +119,18 @@
       });
       if (!r.ok) throw new Error('rede ' + r.status);
       return (await r.json()).length === 1;
+    },
+    react: async function (code, seat, e) {
+      var r = await fetch(CFG.url + '/rest/v1/rpc/ludo_react', { method: 'POST', cache: 'no-store',
+        headers: { apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_code: code, p_seat: seat, p_e: e }) });
+      if (!r.ok) throw new Error('rede ' + r.status);
     }
   };
 
   /* ---------- estado ---------- */
-  var S = null, V = -1, CODE = null, busy = false, polling = false, offline = false;
+  var S = null, V = -1, FXV = -1, CODE = null, busy = false, polling = false, offline = false;
+  var TURN_MS = 30000, EMOJIS = ['😂', '💀', '🤡', '🙏', '😡', '🔥'];
   var ui = { view: null, target: null, rolling: false, lastRollId: -1, lastChange: Date.now(), autoT: null, sheet: null, overSeen: false, taps: [] };
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view');
@@ -137,6 +155,7 @@
   function onChange() {
     ui.lastChange = Date.now();
     try { soundDiff(ui.prev, S); } catch (e) {}
+    setTimeout(restartTimer, 0);
     ui.prev = S ? JSON.parse(JSON.stringify(S)) : null;
     if (ui.target && !(myTurn() && S.step === 'roll' && !S.cardPlayed)) ui.target = null;
     if (S && S.phase !== 'over') ui.overSeen = false;
@@ -147,9 +166,14 @@
     if (!CODE || polling) return;
     polling = true;
     try {
-      var row = await Net.load(CODE, V);
+      var row = await Net.load(CODE, V, FXV);
       offline = false;
       if (row && row.version > V) { S = row.state; V = row.version; onChange(); }
+      if (row && (row.fxv || 0) > FXV) {
+        var seen = FXV, mine = mySeat();
+        FXV = row.fxv || 0;
+        if (seen >= 0) (row.fx || []).forEach(function (x) { if (x.n > seen && x.k !== mine) showFx(x.k, x.e); });
+      }
     } finally { polling = false; }
   }
 
@@ -177,6 +201,57 @@
     finally { busy = false; }
     if (ok) onChange(); else if (S) render();
     return ok;
+  }
+
+  /* ---------- zoeira ao vivo ---------- */
+  function showFx(k, e) {
+    if (EMOJIS.indexOf(e) < 0 || !S || !S.seats[k]) return;
+    var box = $('fx'), big = document.createElement('div'), em = document.createElement('span'), who = document.createElement('span');
+    big.className = 'fxbig'; big.style.left = (22 + Math.random() * 56) + '%'; big.style.top = (24 + Math.random() * 26) + '%';
+    em.className = 'em'; em.textContent = e; who.className = 'who'; who.textContent = seatName(k); who.style.background = COLORS[k];
+    big.appendChild(em); big.appendChild(who); box.appendChild(big);
+    for (var i = 0; i < 10; i++) {
+      var p = document.createElement('span'); p.className = 'fxp'; p.textContent = e;
+      p.style.left = (4 + Math.random() * 88) + '%'; p.style.fontSize = (20 + Math.random() * 22) + 'px';
+      p.style.animationDuration = (1.3 + Math.random() * 1) + 's'; p.style.animationDelay = (Math.random() * 0.35) + 's';
+      box.appendChild(p); setTimeout(function (n) { n.remove(); }, 2800, p);
+    }
+    setTimeout(function () { big.remove(); }, 1900);
+    if (SND.fx[e]) SND.fx[e]();
+  }
+  function sendFx(e) {
+    var me = mySeat(), now = Date.now();
+    if (me < 0 || !CODE || now - (ui.fxAt || 0) < 1200) return;
+    ui.fxAt = now; audio(); showFx(me, e);
+    Net.react(CODE, me, e).catch(function () {});
+  }
+
+  /* ---------- relógio de vez: 30 segundos, depois o jogo joga por você ---------- */
+  function restartTimer() {
+    var t = $('timer'); if (!t) return;
+    var on = S && S.phase === 'play';
+    t.hidden = !on;
+    if (on) { t.style.setProperty('--tc', COLORS[S.turn]); t.innerHTML = '<i></i>'; }
+  }
+  function timerTick() {
+    if (!S || S.phase !== 'play' || ui.view !== 'game' || busy || ui.rolling) return;
+    var me = mySeat(), el = Date.now() - ui.lastChange;
+    if (me < 0) return;
+    if (S.turn === me) {
+      if (el > TURN_MS - 5500 && el <= TURN_MS) SND.tick();
+      if (el <= TURN_MS) return;
+      ui.target = null; closeSheetIf('card');
+      if (S.step === 'roll') { render(); doRoll(); }
+      else { var L = E.legalMoves(S); if (L.length) doMove(L[Math.floor(Math.random() * L.length)]); }
+      return;
+    }
+    // quem está na vez sumiu: depois de uma folga, outro celular joga por ele (um de cada vez, pela ordem da mesa)
+    var act = E.active(S), rank = (act.indexOf(me) - act.indexOf(S.turn) + act.length) % act.length;
+    if (el > TURN_MS + 4000 + rank * 2500) {
+      var t0 = S.turn, st0 = S.step, r0 = S.rollId;
+      ui.lastChange = Date.now() - TURN_MS; // se não der certo, tenta de novo depois de outra folga
+      commit(function (s) { if (s.phase !== 'play' || s.turn !== t0 || s.step !== st0 || s.rollId !== r0) return false; E.timeout(s, Math.random); });
+    }
   }
 
   /* ---------- geometria do tabuleiro (150 x 150, casa de 10) ---------- */
@@ -261,7 +336,7 @@
       '<div class="row"><button class="btn pri grow" data-act="copy">Copiar link</button><a class="btn grow" target="_blank" rel="noopener" href="' + esc(wa) + '">WhatsApp</a></div></div>' +
       '<div class="card stack"><span class="label">Jogadores ' + n + '/4</span><div class="seats">';
     S.seats.forEach(function (x, k) {
-      h += x ? '<div class="seat"><span class="dot" style="background:' + COLORS[k] + '"></span>' + esc(x.name) + '<small>' + (x.pid === ME ? 'você' : '') + (x.pid === S.host ? (x.pid === ME ? ' · ' : '') + 'anfitrião' : '') + '</small></div>'
+      h += x ? '<div class="seat"><span class="dot" style="background:' + COLORS[k] + '"></span>' + esc(x.name) + (S.wins && S.wins[k] ? ' <span class="wins">🏆 ' + S.wins[k] + '</span>' : '') + '<small>' + (x.pid === ME ? 'você' : '') + (x.pid === S.host ? (x.pid === ME ? ' · ' : '') + 'anfitrião' : '') + '</small></div>'
              : '<div class="seat free"><span class="dot" style="background:' + COLORS[k] + ';opacity:.4"></span>vaga livre</div>';
     });
     h += '</div>';
@@ -283,8 +358,11 @@
       ui.view = 'game'; pcEl = {}; shown = {};
       view.innerHTML = '<section class="game"><div class="players" id="players"></div>' +
         '<div class="boardwrap"><svg id="board" viewBox="-3 -3 156 159" role="img" aria-label="Tabuleiro">' + boardSVG() + '</svg></div>' +
-        '<div class="panel"><div class="status" id="status"></div><div class="play"><button class="die" id="die" data-act="roll" aria-label="Jogar o dado"></button><div class="hand" id="hand"></div></div></div></section>';
+        '<div class="panel"><div class="timer" id="timer" hidden></div><div class="status" id="status"></div><div class="play"><button class="die" id="die" data-act="roll" aria-label="Jogar o dado"></button><div class="hand" id="hand"></div></div>' +
+        '<div class="react" id="react">' + EMOJIS.map(function (e) { return '<button data-act="fx" data-e="' + e + '" aria-label="Mandar ' + e + '">' + e + '</button>'; }).join('') + '</div></div></section>';
+      restartTimer();
     }
+    $('react').hidden = mySeat() < 0;
     updPlayers(); updPieces(); updDie(); updHand(); updStatus(); updOver(); maybeAuto();
   }
 
@@ -350,10 +428,11 @@
       if (!el) {
         el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
         el.setAttribute('class', 'pc'); el.dataset.k = it.k; el.dataset.i = it.i;
-        el.innerHTML = '<circle r="6.5" fill="transparent"/><g class="in"><circle class="sh" cy="1.2" r="3.7"/><circle class="body" r="3.6" fill="' + COLORS[it.k] + '"/>' +
-          '<g class="eyes" style="animation-delay:-' + (Math.random() * 4).toFixed(2) + 's"><circle class="eye" cx="-1.3" cy="-.6" r="1.1"/><circle class="eye" cx="1.3" cy="-.6" r="1.1"/>' +
-          '<circle class="pup" cx="-1.05" cy="-.5" r=".5"/><circle class="pup" cx="1.55" cy="-.5" r=".5"/></g>' +
-          '<path class="mouth" d="M-1 1.3Q0 2.3 1 1.3"/><ellipse class="maw" cy="1.3" rx="2" ry="1.7"/></g><circle class="shield" r="5.3"/><circle class="ring" r="5.3"/>';
+        var shape = '<ellipse cy="3.3" rx="3.5" ry="1.25"/><path d="M-3 3.3Q-2.7 .2-1.15-1.5L1.15-1.5Q2.7 .2 3 3.3Z"/><ellipse cy="-1.5" rx="1.8" ry=".6"/><circle cy="-3.3" r="2.35"/>';
+        el.innerHTML = '<circle r="6.5" fill="transparent"/><g class="in"><g class="sh" transform="translate(0 1)">' + shape + '</g><g class="body" fill="' + COLORS[it.k] + '">' + shape + '</g>' +
+          '<g class="eyes" style="animation-delay:-' + (Math.random() * 4).toFixed(2) + 's"><circle class="eye" cx="-.95" cy="-3.6" r=".82"/><circle class="eye" cx=".95" cy="-3.6" r=".82"/>' +
+          '<circle class="pup" cx="-.78" cy="-3.52" r=".38"/><circle class="pup" cx="1.12" cy="-3.52" r=".38"/></g>' +
+          '<path class="mouth" d="M-.7-2.35Q0-1.75 .7-2.35"/><ellipse class="maw" cy="-2.2" rx="1.25" ry="1"/></g><circle class="shield" cy="-.6" r="5.5"/><circle class="ring" cy="-.6" r="5.5"/>';
         el.style.transform = tf; layer.appendChild(el); pcEl[id] = el;
       } else if (was !== undefined && was !== it.p && !fresh) {
         if (it.p === null) victims.push(el);
@@ -454,11 +533,18 @@
     } else {
       t = 'Vez de ' + seatName(S.turn) + '.';
       if (me < 0) btn = '<button class="btn sm" data-act="room">Sou jogador</button>';
-      else if (isHost() && Date.now() - ui.lastChange > 30000) btn = '<button class="btn sm" data-act="skip">Pular vez</button>';
+
     }
     if (offline) sub = 'Sem conexão. Tentando de novo.';
     el.innerHTML = '<div class="txt"><strong></strong><span></span></div>' + btn;
     el.querySelector('strong').textContent = t; el.querySelector('span').textContent = sub;
+  }
+
+  function placarHTML() {
+    var w = S.wins || [0, 0, 0, 0], rows = E.active(S).slice().sort(function (a, b) { return w[b] - w[a]; });
+    var h = '<span class="label">Placar da sala</span><div class="seats">';
+    rows.forEach(function (k) { h += '<div class="seat"><span class="dot" style="background:' + COLORS[k] + '"></span>' + esc(seatName(k)) + '<small>🏆 ' + w[k] + '</small></div>'; });
+    return h + '</div>';
   }
 
   function updOver() {
@@ -468,6 +554,7 @@
     var mine = S.winner === mySeat();
     openSheet('over', '<div class="big">🏆</div><h2>' + esc(seatName(S.winner)) + ' venceu!</h2>' +
       '<p>' + (mine ? 'Você levou todo mundo pra casa. Pode se gabar no grupo.' : 'Dessa vez não deu. A revanche existe pra isso.') + '</p>' +
+      placarHTML() +
       (isHost() ? '<button class="btn pri" data-act="rematch">Revanche</button>' : '<p class="hint">Só o anfitrião chama a revanche.</p>') +
       '<button class="btn" data-act="close">Ver o tabuleiro</button>');
   }
@@ -578,7 +665,7 @@
       for (var t = 0; t < 6; t++) {
         var code = ''; for (var i = 0; i < 4; i++) code += A[Math.floor(Math.random() * A.length)];
         var st = E.newRoom(ME, name);
-        if (await Net.create(code, st)) { CODE = code; S = st; V = 0; setUrl(code); busy = false; return onChange(); }
+        if (await Net.create(code, st)) { CODE = code; S = st; V = 0; FXV = 0; setUrl(code); busy = false; return onChange(); }
       }
       toast('Não consegui criar a sala. Tenta de novo.');
     } catch (e) { netErr(); } finally { busy = false; }
@@ -587,21 +674,21 @@
   async function enterRoom(code) {
     code = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (code.length < 4) return toast('O código tem 4 letras.');
-    CODE = code; S = null; V = -1; ui.view = null; render();
+    CODE = code; S = null; V = -1; FXV = -1; ui.view = null; render();
     try {
       polling = false; await pull();
       if (!S) { toast('Não achei a sala ' + code + '.'); leaveLocal(); } else setUrl(code);
     } catch (e) { netErr(); }
   }
 
-  function leaveLocal() { CODE = null; S = null; V = -1; ui.prev = null; ui.view = null; ui.target = null; closeSheet(); setUrl(null); render(); }
+  function leaveLocal() { CODE = null; S = null; V = -1; FXV = -1; ui.prev = null; ui.view = null; ui.target = null; closeSheet(); setUrl(null); render(); }
 
   async function leaveRoom() {
     var me = mySeat();
     if (S && S.phase === 'lobby' && me >= 0) {
       await commit(function (s) {
         var k = s.seats.findIndex(function (x) { return x && x.pid === ME; }); if (k < 0) return false;
-        s.seats[k] = null;
+        s.seats[k] = null; if (s.wins) s.wins[k] = 0;
         if (s.host === ME) { var nx = s.seats.find(function (x) { return x; }); if (nx) s.host = nx.pid; }
       }, 3);
     }
@@ -669,6 +756,7 @@
     else if (a === 'start') commit(function (s) { if (s.host !== ME || s.phase !== 'lobby' || E.active(s).length < 2) return false; E.newGame(s, Math.random); }, 2);
     else if (a === 'rematch') { closeSheet(); commit(function (s) { if (s.host !== ME || s.phase !== 'over') return false; s.phase = 'lobby'; }); }
     else if (a === 'roll') doRoll();
+    else if (a === 'fx') sendFx(b.dataset.e);
     else if (a === 'card') cardSheet(+b.dataset.hi);
     else if (a === 'use') startUse(+b.dataset.hi);
     else if (a === 'num') useCard(+b.dataset.hi, { n: +b.dataset.n });
@@ -697,7 +785,7 @@
   setInterval(function () {
     if (!CODE || busy || document.hidden) return;
     pull().catch(function () { if (!offline) { offline = true; if (ui.view === 'game') updStatus(); } });
-    if (ui.view === 'game' && S && S.phase === 'play' && isHost() && !myTurn() && !ui.target) updStatus();
+    timerTick();
   }, 1200);
 
   var boot = (qs.get('sala') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
