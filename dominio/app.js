@@ -5,9 +5,6 @@
 (function () {
   'use strict';
   var E = window.DominioEngine;
-  // Capitais ligadas nos dois modos: +1 tropa por turno pra quem controla cada uma.
-  // (Fica aqui, e não no engine, só enquanto a afinação do modo Rápido roda em cima do engine sem capitais.)
-  Object.keys(E.MODES).forEach(function (m) { E.MODES[m].capBonus = 1; E.MODES[m].terrCards = true; });   // cartas com território, mesma ressalva
   var CFG = {
     url: 'https://stcskyelzuynfnmdrnth.supabase.co',
     key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN0Y3NreWVsenV5bmZubWRybnRoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAyNTc1MTcsImV4cCI6MjEwNTgzMzUxN30.NAMhdQBdFi1GdM9QUYAaCzpPwNZgZAJvaietjLIi2-A'
@@ -508,6 +505,12 @@
     setTimeout(function () { el.remove(); }, done + 2100);
     return done;
   }
+  /* Regras que só o modo Rápido tem, lidas do engine: largada (teto de conquistas na rodada 2) e vitória só a partir de certa rodada. */
+  function openLeft(st) { return E.openLeft ? E.openLeft(st) : Infinity; }
+  function winFrom(st) { return (E.cfg(st).winFrom || 1); }
+  function winLocked(st, k) {   // objetivo cumprido cedo demais: ainda não vale a vitória
+    return !!st && st.phase === 'play' && k >= 0 && !!st.obj && !!st.obj[k] && (st.round || 1) < winFrom(st) && !!E.objDone && E.objDone(st, k);
+  }
   function eventDiff(P, N) {
     if (!P || !N || !P.terr || !N.terr || N.phase === 'lobby' || P.phase === 'lobby') return;
     var me = N.seats.findIndex(function (x) { return x && x.pid === ME; });
@@ -519,6 +522,10 @@
     var no = (N.out || []).length, po = (P.out || []).length;
     if (no > po) { var o = N.out[no - 1]; if (o.k === me) banner('VOCÊ CAIU'); else toast(N.seats[o.k].name + ' foi varrido do mapa.'); }
     if (N.phase === 'play' && N.turn === me && P.turn !== me) setTimeout(function () { banner('SUA VEZ'); }, 300);
+    if (me >= 0 && N.phase === 'play' && N.obj && P.obj && N.obj[me] && P.obj[me]) {   // avisos que só o dono do objetivo vê
+      if (N.obj[me].t === 'kill' && P.obj[me].t === 'kill' && N.obj[me].k !== P.obj[me].k && N.seats[N.obj[me].k]) toast('Seu alvo mudou. Agora é ' + N.seats[N.obj[me].k].name + '.');
+      else if (winLocked(N, me) && !winLocked(P, me)) toast('Objetivo cumprido! A vitória só vale a partir da rodada ' + winFrom(N) + '. Segure até lá.');
+    }
   }
 
   /* ---------- relógio de vez: um minuto e meio parado e o jogo passa a vez ---------- */
@@ -932,7 +939,7 @@
     } else if (S.step === 'attack') {
       if (S.pending) h = stepper('adv', ui.amount ? 'Levar mais ' + ui.amount + ' pra ' + esc(E.T[S.pending.to].n) : 'Ficar só com 1 lá');
       else if (ui.from !== null && ui.to !== null) h = '<button class="btn sm pri grow" data-act="atk">Atacar</button><button class="btn sm dark grow" data-act="atkall" title="Repete o ataque até conquistar ou sobrar 1 tropa">Até o fim</button><button class="btn sm" data-act="unsel" aria-label="Desmarcar">✕</button>';
-      else h = '<span class="hint">' + (ui.from === null ? 'Escolha no mapa de onde sai o ataque.' : 'Agora o alvo: um vizinho inimigo destacado.') + '</span>';
+      else h = '<span class="hint">' + (openLeft(S) === 0 ? 'Na largada quem joga antes conquista menos. Seu limite desta rodada acabou: clique em Encerrar ataques.' : ui.from === null ? 'Escolha no mapa de onde sai o ataque.' : 'Agora o alvo: um vizinho inimigo destacado.') + '</span>';
       if (!S.pending) fwd = '<button class="btn sm" data-act="tomove">Encerrar ataques ›</button>';
     } else {
       if (ui.from !== null && ui.to !== null) h = stepper('fort', 'Mover') + '<button class="btn sm" data-act="unsel" aria-label="Desmarcar">✕</button>';
@@ -965,7 +972,8 @@
     for (var i = 0; i < E.HAND_MAX; i++) h += hand[i] ? cardHTML(hand[i], me, set.indexOf(i) >= 0) : '<span class="cd slot"></span>';
     el.innerHTML = h + '</div><div class="handbtns"><button class="btn sm' + (ok ? ' pri' : '') + '" data-act="trade"' + (ok ? '' : ' disabled') +
       ' title="' + (set.length ? (ok ? 'Troca as 3 cartas marcadas' : 'Você tem um trio. Dá pra trocar no começo da sua vez, no reforço') : 'Junte 3 cartas iguais ou 3 diferentes') + '">Trocar <b>+' + E.tradeValue(S) + '</b></button>' +
-      '<button class="btn sm" data-act="cardhelp" aria-label="Como funcionam as cartas">Cartas ?</button><button class="btn sm dark" data-act="obj">🎯 Objetivo</button></div>';
+      '<button class="btn sm" data-act="cardhelp" aria-label="Como funcionam as cartas">Cartas ?</button>' +
+      (winLocked(S, me) ? '<button class="btn sm pri" data-act="obj" title="Cumprido. A vitória vale a partir da rodada ' + winFrom(S) + '">🎯 Cumprido!</button>' : '<button class="btn sm dark" data-act="obj">🎯 Objetivo</button>') + '</div>';
   }
   /* Explicação das cartas, com as figuras e a tabela de quanto vale cada troca. */
   function cardSheet() {
@@ -999,7 +1007,10 @@
     else if (S.turn === me) {
       if (S.step === 'reinforce') { t = S.pool ? 'Reforço: clique nos seus territórios.' : 'Tudo colocado. Confirma?'; if (!S.pool) sub = 'Dá pra desfazer antes de confirmar.' + (E.canTrade(S, me) ? ' Você ainda pode trocar cartas.' : ''); if (E.firstRound(S)) sub = 'Primeira rodada: todo mundo só reforça, ninguém ataca.'; }
       else if (S.step === 'attack') {
+        var ol = openLeft(S);
+        if (ol !== Infinity) sub = ol > 0 ? 'Largada: nesta rodada você ainda pode conquistar ' + ol + (ol === 1 ? ' território.' : ' territórios.') : 'Largada: você já conquistou o que podia nesta rodada. Encerre os ataques.';
         if (S.pending) t = 'Você tomou ' + E.T[S.pending.to].n + '!';
+        else if (ol === 0) t = 'Limite da largada atingido.';
         else if (ui.from === null) t = 'Ataque: clique num território seu.';
         else if (ui.to === null) t = 'Agora clique no vizinho inimigo.';
         else t = E.T[ui.from].n + ' (' + S.terr[ui.from].a + ') contra ' + E.T[ui.to].n + ' (' + S.terr[ui.to].a + ')';
@@ -1068,7 +1079,9 @@
         '<p class="hint">Agora é torcer, zoar no chat e esperar a revanche.</p><button class="btn pri" data-act="close">Entendi</button>');
     }
     openSheet('obj', '<div class="big">🎯</div><h2>Seu objetivo secreto</h2><p>' + esc(E.objText(S, S.obj[me], me)) + '</p>' +
-      '<p class="hint">' + esc(E.objProgress(S, me)) + '</p><p class="hint">Só você vê isto. Cumpriu, venceu na hora.</p>' +
+      '<p class="hint">' + esc(E.objProgress(S, me)) + '</p>' +
+      (winLocked(S, me) ? '<p class="hint"><b>Cumprido!</b> Mas a vitória só vale a partir da rodada ' + winFrom(S) + '. ' + (S.obj[me].t === 'kill' ? 'Esse não volta atrás: quando chegar a sua vez nessa rodada, você vence.' : 'Se ele ainda estiver cumprido quando chegar a sua vez nessa rodada, você vence. Segure até lá.') + '</p>'
+        : '<p class="hint">Só você vê isto. Cumpriu, venceu na hora.' + (winFrom(S) > 1 && (S.round || 1) < winFrom(S) ? ' A única trava: ninguém vence antes da rodada ' + winFrom(S) + '.' : '') + '</p>') +
       (S.cap ? '<p class="hint"><b>Partida rápida:</b> se ninguém cumprir o objetivo até o fim da rodada ' + S.cap + ', vence quem tiver mais pontos. Cada território vale 1 e cada continente inteiro vale o bônus dele. Você tem ' + E.score(S, me) + ' agora.</p>' : '') +
       '<button class="btn pri" data-act="close">Entendi</button>');
   }
@@ -1098,7 +1111,7 @@
       if (x.o === me) {
         if (ui.from === i) { ui.from = null; ui.to = null; }
         else if (x.a >= 2 && E.ADJ[i].some(function (j) { return E.canAttack(S, i, j); })) { ui.from = i; ui.to = null; }
-        else { toast(x.a < 2 ? 'Com 1 tropa não dá pra atacar.' : 'Daqui não tem inimigo vizinho.'); return showInfo(i); }
+        else { toast(openLeft(S) === 0 ? 'Limite da largada: nesta rodada não dá mais pra atacar.' : x.a < 2 ? 'Com 1 tropa não dá pra atacar.' : 'Daqui não tem inimigo vizinho.'); return showInfo(i); }
         return render();
       }
       if (ui.from !== null && E.canAttack(S, ui.from, i)) { ui.to = i; return render(); }
@@ -1192,6 +1205,24 @@
     return '<div class="bp-d"><em>ataque</em>' + row(ad, dd, COLORS[0], true) + '<em>defesa</em>' + row(dd, ad, COLORS[3], false) + '</div>';
   }
   function chipN(n, k) { return '<span class="tk" style="background:' + COLORS[k] + '">' + n + '</span>'; }
+  /* O que a partida Rápida tem de diferente da Clássica. Os números vêm da configuração do engine, pra tela nunca prometer outra coisa. */
+  function fastRules() {
+    var c = E.MODES.rapida, ord = ['o primeiro', 'o segundo', 'o terceiro'], li = [];
+    var list = function (a) { return a.length > 1 ? a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1] : a.join(''); };
+    var per = function (v, f) { return typeof v === 'object' ? list([4, 3, 2].filter(function (n) { return v[n]; }).map(function (n, i) { return f(v[n], n, i); })) : f(v, 0, 0); };
+    if (c.cap) li.push('<b>Teto de rodadas:</b> ' + per(c.cap, function (x, n, i) { return x + (n ? ' com ' + n + (i ? '' : ' jogadores') : ' rodadas'); }) + '. Acabou e ninguém cumpriu o objetivo, vence quem tiver mais pontos: 1 por território, mais o bônus de cada continente inteiro. Os pontos aparecem com ⭐ ao lado de cada jogador.');
+    if (c.winFrom > 1) li.push('<b>Sem vitória relâmpago:</b> ninguém vence por objetivo antes da rodada ' + c.winFrom + '. Quem cumprir antes precisa segurar até lá.');
+    if (c.open) li.push('<b>Largada:</b> a rodada 2 é a primeira com ataque, e nela quem joga antes conquista menos. ' + [4, 3, 2].filter(function (n) { return c.open[n]; }).map(function (n) {
+      var a = c.open[n], rest = n - a.length;
+      if (n === 2) return 'Com 2 jogadores: quem começa conquista até ' + a[0] + ' e o outro não tem limite.';
+      return 'Com ' + n + ' jogadores: ' + a.map(function (v, i) { return ord[i] + (i ? ' até ' + v : ' conquista até ' + v + ' territórios'); }).join(', ') + (rest > 0 ? ' e ' + (rest === 1 ? 'o último não tem limite' : 'os outros não têm limite') : '') + '.';
+    }).join(' ') + ' Da rodada 3 em diante, ninguém tem limite.');
+    var kc = c.pool.filter(function (p) { return p.t === 'kill' && p.leave; })[0];
+    li.push('<b>Objetivos mais curtos,</b> pra caber no tempo.' + (kc ? ' O de eliminar vira derrubar: basta conquistar um território do alvo deixando ele com ' + (typeof kc.leave === 'object'
+        ? kc.leave[4] + ' territórios ou menos' + (function () { var ex = [3, 2].filter(function (n) { return kc.leave[n] && kc.leave[n] !== kc.leave[4]; }).map(function (n) { return kc.leave[n] + ' na mesa de ' + n; }); return ex.length ? ' (' + list(ex) + ')' : ''; })()
+        : kc.leave + ' territórios ou menos') + '.' + (kc.down ? ' Se outro jogador derrubar o seu alvo antes, você recebe o próximo da fila.' : '') : ''));
+    return '<p><b>O que muda na Rápida:</b></p>' + li.map(function (x) { return '<p class="li">' + x + '</p>'; }).join('');
+  }
   function rulesSheet() {
     var cd = function (x) { return '<span class="cd s-' + x + '">' + SYM[x] + '</span>'; };
     var h = '<h2>Como joga</h2><div class="rules">' +
@@ -1218,7 +1249,7 @@
 
       (Object.keys(E.MODES).some(function (m) { return E.MODES[m].capBonus > 0; }) ? '<p><b>Capitais.</b> Cada continente tem uma capital, marcada com estrela no mapa: ' + E.T.filter(function (t) { return t.cap; }).map(function (t) { return t.cap + ' (' + t.n + ')'; }).join(', ') + '. Quem controla o território da capital ganha 1 tropa a mais por turno.</p>' : '') +
       '<p><b>Primeira rodada.</b> Todo mundo só reforça. Ninguém ataca ainda.</p>' +
-      '<p><b>Tipo de partida.</b> ' + Object.keys(E.MODES).map(function (m) { return '<b>' + E.MODES[m].n + ':</b> ' + E.MODES[m].hint; }).join(' ') + ' Na partida com teto, se as rodadas acabarem sem ninguém cumprir o objetivo, vence quem tiver mais pontos: 1 por território, mais o bônus de cada continente inteiro.</p></div>' +
+      '<p><b>Tipo de partida.</b> ' + Object.keys(E.MODES).map(function (m) { return '<b>' + E.MODES[m].n + ':</b> ' + E.MODES[m].hint; }).join(' ') + '</p>' + fastRules() + '</div>' +
       '<span class="label">Os continentes e o bônus</span><div class="clist">';
     Object.keys(E.REGIONS).forEach(function (r) { var R = E.REGIONS[r]; h += '<div><span class="dot sm" style="background:' + R.color + '"></span><span><b>' + R.n + '.</b> +' + R.bonus + ' tropas por turno pra quem dominar inteiro.</span></div>'; });
     openSheet('rules', h + '</div><button class="btn" data-act="close">Entendi</button>');

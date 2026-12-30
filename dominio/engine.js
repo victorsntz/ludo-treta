@@ -48,18 +48,38 @@
      cap: teto de rodadas (0 = sem teto) · atk/def: máximo de dados · div/min: reforço = territórios / div, no mínimo min
      start: tropas por território no começo · adv: máximo de tropas que entram num território conquistado (0 = quantos dados o ataque jogou)
      trade/tradeStep: quanto vale cada troca de cartas · terrCards: cartas com território (+2 tropas se o território for seu) · capBonus: tropas a mais por capital controlada · goal: metas por número de jogadores
-     pool: baralho de objetivos (min = mínimo de jogadores pra carta entrar; n = meta própria da carta) */
+     pool: baralho de objetivos (min = mínimo de jogadores pra carta entrar; max = máximo; n = meta própria da carta, e sem n vale a de goal)
+     winFrom: ninguém vence por objetivo antes desta rodada. Quem cumprir antes segue jogando e vence na própria vez, dessa rodada em diante, se ainda estiver cumprido.
+              Existe porque uma largada de sorte fechava a partida na rodada 2 ou 3, antes de a mesa poder reagir
+     open: teto de conquistas na rodada 2 (a primeira com ataque), por número de jogadores e por ordem de jogada: { 4: [2, 3, 4] } = com 4 jogadores,
+           o primeiro conquista até 2 territórios, o segundo até 3, o terceiro até 4. Quem não aparece na lista não tem teto; sem o campo, ninguém tem
+     carta { t: 'kill', leave: { 3: 4, 4: 3 }, down: true }: derrubar em vez de eliminar. Cumpre quem conquista um território do alvo e deixa ele com
+           leave territórios ou menos. Com down, se outro jogador derrubar o alvo antes, o alvo passa a ser o próximo da cadeia que ainda está de pé */
   var MODES = {
     rapida: {
-      n: 'Rápida', hint: 'Até 12 rodadas, objetivos curtos. Mais ou menos 1h30.',
-      cap: 12, atk: 3, def: 2, div: 2, min: 3, start: 1, adv: 0,
+      n: 'Rápida', hint: 'Teto de 11 rodadas com 4 jogadores, 14 com 3 e 20 com 2. Costuma durar perto de 1 hora, no máximo 2.',
+      cap: { 2: 20, 3: 14, 4: 11 }, atk: 3, def: 3, div: 2, min: 3, start: 1, adv: 0,
       trade: [4, 6, 8, 10, 12, 15], tradeStep: 5,
       goal: { count: { 2: 30, 3: 22, 4: 18 }, strong: { 2: 15, 3: 11, 4: 9 }, spread: { 2: 22, 3: 17, 4: 14 }, regn: { 2: 24, 3: 18, 4: 15 } },
+      capBonus: 1, terrCards: true,
+      winFrom: 4,   // ninguém vence por objetivo antes desta rodada
+      open: { 2: [3], 3: [3, 5], 4: [2, 3, 4] },   // rodada 2: quem joga antes conquista menos (primeiro, segundo, terceiro; o último não tem teto)
       pool: [
-        { t: 'count' }, { t: 'strong', a: 3 }, { t: 'spread', per: 2 },
-        { t: 'regn', r: ['S'] }, { t: 'regn', r: ['F'] }, { t: 'regn', r: ['O'] }, { t: 'regn', r: ['N'] }, { t: 'regn', r: ['E'] },
-        { t: 'reg', r: ['S', 'O'], min: 3 }, { t: 'reg', r: ['F', 'O'], min: 3 },
-        { t: 'kill', min: 3 }, { t: 'kill', min: 3 }
+        { t: 'count', n: { 2: 31, 3: 24, 4: 19 } },
+        { t: 'strong', a: 3, min: 3, n: { 3: 15, 4: 13 } },
+        { t: 'spread', per: 1, n: { 2: 30, 3: 21, 4: 14 } },
+        { t: 'regn', r: ['S'], n: { 2: 30, 3: 26, 4: 20 } },
+        { t: 'regn', r: ['F'], n: { 2: 27, 3: 22, 4: 18 } },
+        { t: 'regn', r: ['O'], n: { 2: 27, 3: 23, 4: 20 } },
+        { t: 'regn', r: ['N'], n: { 2: 28, 3: 21, 4: 17 } },
+        { t: 'regn', r: ['E'], n: { 2: 28, 3: 21, 4: 17 } },
+        { t: 'regn', r: ['A'], n: { 2: 27, 3: 19, 4: 14 } },
+        { t: 'reg', r: ['S', 'O'], min: 4 },
+        { t: 'reg', r: ['E', 'F'], min: 3, max: 3 },
+        { t: 'reg', r: ['N', 'O'], min: 3, max: 3 },
+        { t: 'reg', r: ['S', 'F'], min: 4 },
+        { t: 'kill', min: 3, leave: { 3: 4, 4: 3 }, down: true },
+        { t: 'kill', min: 3, leave: { 3: 4, 4: 3 }, down: true }
       ]
     },
     classica: {
@@ -67,6 +87,7 @@
       cap: 0, atk: 3, def: 3, div: 2, min: 3, start: 1, adv: 0,
       trade: [4, 6, 8, 10, 12, 15], tradeStep: 5,
       goal: { count: { 2: 32, 3: 26, 4: 22 }, strong: { 2: 18, 3: 14, 4: 12 }, spread: { 2: 26, 3: 21, 4: 18 }, regn: { 2: 27, 3: 21, 4: 18 } },
+      capBonus: 1, terrCards: true,
       pool: [
         { t: 'count' }, { t: 'strong', a: 3 }, { t: 'spread', per: 2 }, { t: 'regn', r: ['O'] },
         { t: 'reg', r: ['S', 'F'], min: 3 }, { t: 'reg', r: ['N', 'O'], min: 3 }, { t: 'reg', r: ['E', 'O'], min: 3 }, { t: 'reg', r: ['S', 'E'], min: 3 },
@@ -98,6 +119,16 @@
     return n;
   }
   function firstRound(s) { return (s.round || 1) === 1; }
+  function nTerr(n) { return n + (n === 1 ? ' território' : ' territórios'); }
+  /* Quem ataca primeiro sai na frente. Pra compensar, na rodada 2 (a primeira com ataque) quem joga antes conquista menos: c.open.
+     Devolve quantas conquistas ainda cabem nesta vez (Infinity = sem teto). */
+  function openLeft(s) {
+    var o = cfg(s).open, a = o && o[s.np];
+    if (!a || s.round !== 2) return Infinity;
+    var pos = function (x) { return (x - s.first + 4) % 4; };
+    var lim = a[active(s).filter(function (x) { return pos(x) < pos(s.turn); }).length];
+    return lim ? Math.max(0, lim - (s.taken || 0)) : Infinity;
+  }
   function say(s, t) { s.log.unshift(t); if (s.log.length > 6) s.log.length = 6; s.logId++; }
 
   function randomCard(rng) {
@@ -125,9 +156,12 @@
   function shuffle(a, rng) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)), x = a[i]; a[i] = a[j]; a[j] = x; } return a; }
 
   /* ---------- objetivos secretos ---------- */
-  /* Alvo em cadeia: se outro jogador derrubar o seu alvo antes de você, o alvo passa a ser o próximo da lista. */
-  function nextTarget(s, k, o) {
-    return o.chain.filter(function (y) { return y !== k && y !== o.k && count(s, y) > 0; })[0];
+  /* Alvo em cadeia: se outro jogador tirar o seu alvo do jogo antes de você, o alvo passa a ser o próximo da lista.
+     Carta de eliminar: o próximo é quem ainda está no mapa. Carta de derrubar com down: o próximo é quem ainda está de pé,
+     ou seja, tem mais de o.leave territórios (any = true aceita qualquer um que ainda esteja no mapa). */
+  function nextTarget(s, k, o, any) {
+    var low = o.down && !any ? o.leave : 0;
+    return o.chain.filter(function (y) { return y !== k && y !== o.k && count(s, y) > low; })[0];
   }
   function objText(s, o, k) {
     if (!o) return '';
@@ -136,10 +170,16 @@
     if (o.t === 'regn') return 'Domine por inteiro ' + rn(o.r[0]) + ' e tenha ' + o.n + ' territórios no total.';
     if (o.t === 'count') return 'Tenha ' + o.n + ' territórios.';
     if (o.t === 'strong') return 'Tenha ' + o.n + ' territórios com ' + o.a + ' tropas ou mais em cada um.';
-    if (o.t === 'spread') return 'Tenha pelo menos ' + o.per + ' territórios em cada um dos ' + NREG + ' continentes e ' + o.n + ' no total.';
+    if (o.t === 'spread') return 'Tenha pelo menos ' + nTerr(o.per) + ' em cada um dos ' + NREG + ' continentes e ' + o.n + ' no total.';
     if (o.t === 'kill') {
-      var nx = k === undefined ? undefined : nextTarget(s, k, o);
-      return (o.moved ? 'Seu alvo antigo caiu pela mão de outro. Agora: elimine ' : 'Elimine ') + nm(s, o.k) + ' do mapa, com as suas tropas.' +
+      var nx = k === undefined || o.done ? undefined : nextTarget(s, k, o), who = nm(s, o.k);
+      if (o.leave) {   // derrubar: o texto diz o que conta, que o golpe final é do dono da carta e pra quem o alvo passa
+        var hit = o.down ? 'derrubar ' : 'eliminar ';
+        return (o.moved ? 'Seu alvo antigo foi ' + (o.down ? 'derrubado' : 'eliminado') + ' por outro jogador. Agora derrube ' : 'Derrube ') + who +
+          ': conquiste um território dele deixando ele com ' + nTerr(o.leave) + ' ou menos. O golpe final tem que ser seu.' +
+          (nx !== undefined ? ' Se outro jogador ' + hit + who + ' antes, seu alvo passa a ser ' + nm(s, nx) + '.' : '');
+      }
+      return (o.moved ? 'Seu alvo antigo caiu pela mão de outro. Agora: elimine ' : 'Elimine ') + who + ' do mapa, com as suas tropas.' +
         (nx !== undefined ? ' Se outro eliminar antes, seu alvo passa a ser ' + nm(s, nx) + '.' : '');
     }
     return '';
@@ -160,7 +200,13 @@
       var low = Object.keys(REGIONS).filter(function (r) { return T.filter(function (t) { return t.r === r && s.terr[t.id].o === k; }).length < o.per; });
       return 'Territórios ' + c + '/' + o.n + (low.length ? ' · falta presença em ' + low.map(function (r) { return REGIONS[r].n; }).join(', ') : ' · presente em todos os continentes');
     }
-    if (o.t === 'kill') return nm(s, o.k) + ' ainda tem ' + count(s, o.k) + ' territórios.';
+    if (o.t === 'kill') {
+      var who = nm(s, o.k), tc = count(s, o.k);
+      if (!o.leave) return who + ' ainda tem ' + nTerr(tc) + '.';
+      if (o.done) return 'Você já derrubou ' + who + '.';
+      if (tc <= o.leave) return who + ' tem ' + nTerr(tc) + '. Conquiste um território dele pra cumprir.';
+      return who + ' tem ' + nTerr(tc) + '. Falta você deixar ele com ' + o.leave + ' ou menos.';
+    }
     return '';
   }
   function objDone(s, k) {
@@ -173,9 +219,26 @@
     if (o.t === 'kill') return !!o.done;
     return false;
   }
+  /* Quanto falta pro objetivo, contado em territórios: os que ainda precisa conquistar (no objetivo de territórios fortes, os que ainda
+     não têm as tropas; no de eliminar ou derrubar, os que o alvo ainda tem acima da meta). Não decide nada na regra: serve pra tela e pras simulações. */
+  function objLeft(s, k) {
+    var o = s.obj[k], c = count(s, k); if (!o) return NT;
+    var miss = function (rs) { var m = 0; T.forEach(function (t) { if (rs.indexOf(t.r) >= 0 && s.terr[t.id].o !== k) m++; }); return m; };
+    if (o.t === 'reg') return miss(o.r);
+    if (o.t === 'regn') return Math.max(0, o.n - c, miss(o.r));
+    if (o.t === 'count') return Math.max(0, o.n - c);
+    if (o.t === 'strong') { var st = 0; s.terr.forEach(function (x) { if (x.o === k && x.a >= o.a) st++; }); return Math.max(0, o.n - st); }
+    if (o.t === 'spread') {
+      var lack = 0;
+      Object.keys(REGIONS).forEach(function (r) { lack += Math.max(0, o.per - T.filter(function (t) { return t.r === r && s.terr[t.id].o === k; }).length); });
+      return Math.max(0, o.n - c, lack);
+    }
+    if (o.t === 'kill') return o.done ? 0 : Math.max(1, count(s, o.k) - (o.leave || 0));
+    return NT;
+  }
   function dealObjectives(s, rng) {
     var c = cfg(s), np = s.np, act = active(s);
-    var pool = shuffle(c.pool.filter(function (p) { return (p.min || 2) <= np; }), rng);
+    var pool = shuffle(c.pool.filter(function (p) { return (p.min || 2) <= np && (!p.max || np <= p.max); }), rng);
     s.obj = [null, null, null, null];
     act.forEach(function (k, i) {
       var p = pool[i % pool.length], o = { t: p.t };
@@ -183,7 +246,10 @@
       if (p.a) o.a = p.a;
       if (p.per) o.per = p.per;
       if (p.t === 'count' || p.t === 'strong' || p.t === 'spread' || p.t === 'regn') o.n = p.n ? p.n[np] : c.goal[p.t][np];
-      if (p.t === 'kill') { o.chain = shuffle(act.filter(function (x) { return x !== k; }), rng); o.k = o.chain[0]; }
+      if (p.t === 'kill') {
+        o.chain = shuffle(act.filter(function (x) { return x !== k; }), rng); o.k = o.chain[0];
+        if (p.leave) { o.leave = typeof p.leave === 'object' ? p.leave[np] : p.leave; if (p.down) o.down = true; }
+      }
       s.obj[k] = o;
     });
   }
@@ -219,7 +285,9 @@
 
   function startTurn(s) {
     var k = s.turn;
-    s.step = 'reinforce'; s.pool = income(s, k);
+    s.step = 'reinforce'; s.pool = income(s, k); s.taken = 0;
+    var ol = openLeft(s);
+    if (ol !== Infinity) say(s, 'Largada: nesta rodada ' + nm(s, k) + ' conquista no máximo ' + nTerr(ol) + '.');
     s.conquered = false; s.pending = null; s.mv = {}; s.placed = {};
     while (s.hands[k].length >= HAND_MAX) tradeNow(s, k);   // mão cheia troca sozinha
     finishIfDone(s, k);
@@ -234,7 +302,8 @@
     if (pos(nx) <= pos(k)) {   // a vez deu a volta na mesa: começa outra rodada
       s.round = (s.round || 1) + 1;
       if (s.cap && s.round > s.cap) { finishByScore(s); return; }
-      if (s.cap && s.round === s.cap) say(s, 'Última rodada! Quem tiver mais pontos no fim leva.');
+      if (cfg(s).winFrom > 1 && s.round === cfg(s).winFrom) say(s, 'Rodada ' + s.round + '. A partir de agora, quem cumprir o objetivo vence.');
+      if (s.cap && s.round === s.cap) say(s, 'Última rodada! Se ninguém cumprir o objetivo, vence quem tiver mais pontos.');
     }
     s.turn = nx;
     startTurn(s);
@@ -265,7 +334,8 @@
   function finishIfDone(s, k) {
     if (s.phase !== 'play') return true;
     if (alive(s).length <= 1) { finish(s, alive(s)[0], 'last'); return true; }
-    if (objDone(s, k)) { finish(s, k, 'obj'); return true; }
+    // antes da rodada winFrom o objetivo cumprido ainda não vale: a partida segue, sem aviso no registro, porque o objetivo é secreto
+    if (objDone(s, k) && (s.round || 1) >= (cfg(s).winFrom || 1)) { finish(s, k, 'obj'); return true; }
     return false;
   }
 
@@ -339,7 +409,7 @@
   /* ---------- ataque ---------- */
   function canAttack(s, from, to) {
     var k = s.turn, A = s.terr[from], D = s.terr[to];
-    return s.phase === 'play' && s.step === 'attack' && !s.pending && !!A && !!D && A.o === k && A.a >= 2 && D.o !== k && ADJ[from].indexOf(to) >= 0;
+    return s.phase === 'play' && s.step === 'attack' && !s.pending && !!A && !!D && A.o === k && A.a >= 2 && D.o !== k && ADJ[from].indexOf(to) >= 0 && openLeft(s) > 0;
   }
   function rollDice(n, rng) { var d = []; for (var i = 0; i < n; i++) d.push(1 + Math.floor(rng() * 6)); return d.sort(function (a, b) { return b - a; }); }
 
@@ -361,21 +431,27 @@
       return true;
     }
     D.o = k; D.a = 1; A.a -= 1;   // uma tropa entra na hora; dá pra levar mais
-    s.battle.took = true; s.conquered = true;
+    s.battle.took = true; s.conquered = true; s.taken = (s.taken || 0) + 1;
     say(s, nm(s, k) + ' tomou ' + T[to].n + ' de ' + nm(s, d) + '!');
-    if (count(s, d) === 0) {
+    var left = count(s, d);
+    if (left === 0) {
       s.out.push({ k: d, by: k });
       while (s.hands[d].length && s.hands[k].length < HAND_MAX) s.hands[k].push(s.hands[d].shift());
       s.hands[d] = [];
       say(s, nm(s, d) + ' foi varrido do mapa por ' + nm(s, k) + '!');
-      active(s).forEach(function (x) {   // quem tinha esse alvo: cumpriu (se foi ele) ou passa pro próximo da cadeia
-        var o = s.obj[x];
-        if (!o || o.t !== 'kill' || o.done || o.k !== d) return;
-        if (x === k) { o.done = true; return; }
-        var nx = nextTarget(s, x, o);
-        if (nx !== undefined) { o.k = nx; o.moved = true; }
-      });
     }
+    /* Quem tinha o dono deste território como alvo. A carta de eliminar só olha quando o alvo some do mapa; a de derrubar, quando ele fica
+       com leave territórios ou menos. Golpe do dono da carta: cumpriu. Golpe de outro jogador: o alvo passa pro próximo da cadeia
+       (na carta de derrubar sem down, só quando o alvo é eliminado). Sem próximo, o alvo fica como está. */
+    active(s).forEach(function (x) {
+      var o = s.obj[x];
+      if (!o || o.t !== 'kill' || o.done || o.k !== d || left > (o.leave || 0)) return;
+      if (x === k) { o.done = true; return; }
+      if (left > 0 && !o.down) return;
+      var nx = nextTarget(s, x, o);
+      if (nx === undefined && left === 0) nx = nextTarget(s, x, o, true);   // alvo eliminado e ninguém mais de pé: vale quem ainda está no mapa
+      if (nx !== undefined) { o.k = nx; o.moved = true; }
+    });
     if (finishIfDone(s, k)) return true;
     var extra = Math.min((c.adv || na) - 1, A.a - 1);
     if (extra > 0) s.pending = { from: from, to: to, max: extra };
@@ -446,8 +522,8 @@
 
   var api = {
     T: T, NT: NT, ADJ: ADJ, REGIONS: REGIONS, BRIDGES: BRIDGES, WORLD: WORLD, CARDS: CARDS, HAND_MAX: HAND_MAX, MODES: MODES,
-    cfg: cfg, active: active, alive: alive, count: count, armies: armies, income: income, capitals: capitals, score: score, ownsRegion: ownsRegion, firstRound: firstRound,
-    objText: objText, objProgress: objProgress, objDone: objDone,
+    cfg: cfg, active: active, alive: alive, count: count, armies: armies, income: income, capitals: capitals, score: score, ownsRegion: ownsRegion, firstRound: firstRound, openLeft: openLeft,
+    objText: objText, objProgress: objProgress, objDone: objDone, objLeft: objLeft,
     newRoom: newRoom, newGame: newGame,
     cardSym: cardSym, cardTerr: cardTerr, TERR_BONUS: TERR_BONUS, bestSet: bestSet, tradeValue: tradeValue, canTrade: canTrade, trade: trade,
     place: place, unplace: unplace, confirm: confirm, canAttack: canAttack, attack: attack, advance: advance, toMove: toMove, pass: pass,
