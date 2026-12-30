@@ -70,7 +70,7 @@
     s.turn = act[Math.floor(rng() * act.length)];
     s.step = 'roll'; s.roll = null; s.rollId = 0; s.lastRoll = null;
     s.mult = 1; s.cardPlayed = false; s.extra = false;
-    s.winner = null; s.phase = 'play';
+    s.winner = null; s.phase = 'play'; s.ev = null;
     say(s, 'Valendo! ' + nm(s, s.turn) + ' começa.');
   }
 
@@ -211,6 +211,8 @@
 
     s.hands[k].splice(hi, 1);
     s.cardPlayed = true;
+    s.evId = (s.evId || 0) + 1;
+    s.ev = { id: s.evId, c: c, k: k, t: c === 'gelo' ? arg.seat : (arg.opp ? arg.opp.k : -1) };
     if (c === 'turbo') { s.mult = 2; say(s, name + ' usou Turbo. O próximo dado vale em dobro.'); }
     else if (c === 'bis') { s.extra = true; say(s, name + ' usou Bis e vai jogar de novo.'); }
     else if (c === 'viciado') { say(s, name + ' usou Dado Viciado.'); roll(s, arg.n, true); }
