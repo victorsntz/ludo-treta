@@ -24,6 +24,8 @@
   function isSafe(g) { return g % 13 === 8 || g % 13 === 3; }
   function isCardSq(g) { return g % 13 === 5 || g % 13 === 11; }
   function active(s) { return [0, 1, 2, 3].filter(function (k) { return !!s.seats[k]; }); }
+  /* Quem ainda está correndo: sentou na mesa e não terminou. s.rank guarda a ordem de chegada. */
+  function playing(s) { var r = s.rank || []; return active(s).filter(function (k) { return r.indexOf(k) < 0; }); }
   function nm(s, k) { return s.seats[k] ? s.seats[k].name : '?'; }
   function shielded(s, k, i) { return s.shields[k].indexOf(i) >= 0; }
 
@@ -70,7 +72,7 @@
     s.turn = act[Math.floor(rng() * act.length)];
     s.step = 'roll'; s.roll = null; s.rollId = 0; s.lastRoll = null;
     s.mult = 1; s.cardPlayed = false; s.extra = false; s.tries = 0;
-    s.winner = null; s.phase = 'play'; s.ev = null;
+    s.winner = null; s.phase = 'play'; s.ev = null; s.rank = [];
     say(s, 'Valendo! ' + nm(s, s.turn) + ' começa.');
   }
 
@@ -87,9 +89,10 @@
   function endTurn(s, again) {
     s.roll = null; s.step = 'roll'; s.mult = 1; s.cardPlayed = false; s.extra = false; s.tries = 0;
     if (again) return;
-    var act = active(s), guard = 0;
+    var act = playing(s), guard = 0;   // quem já terminou não joga mais
+    if (!act.length) return;
     while (guard++ < 20) {
-      s.turn = act[(act.indexOf(s.turn) + 1) % act.length];
+      for (var i = 1; i <= 4; i++) { var c = (s.turn + i) % 4; if (act.indexOf(c) >= 0) { s.turn = c; break; } }
       if (s.frozen[s.turn] > 0) {
         s.frozen[s.turn]--;
         say(s, nm(s, s.turn) + ' está no gelo e perdeu a vez.');
@@ -149,10 +152,22 @@
     if (p === GOAL) {
       again = true;
       if (s.pieces[k].every(function (x) { return x === GOAL; })) {
-        s.phase = 'over'; s.winner = k; s.step = 'roll'; s.roll = null;
-        if (!s.wins) s.wins = [0, 0, 0, 0];
-        s.wins[k]++;
-        say(s, name + ' levou todo mundo pra casa e venceu!');
+        if (!s.rank) s.rank = [];
+        s.rank.push(k);
+        if (s.rank.length === 1) {
+          s.winner = k;
+          if (!s.wins) s.wins = [0, 0, 0, 0];
+          s.wins[k]++;
+        }
+        var left = playing(s);
+        if (left.length <= 1) {   // sobrou um só: ele fica com o último lugar e acabou
+          if (left.length) s.rank.push(left[0]);
+          s.phase = 'over'; s.step = 'roll'; s.roll = null;
+          say(s, s.rank.length === 2 ? name + ' levou todo mundo pra casa e venceu!' : name + ' fechou em ' + (s.rank.length - 1) + 'º lugar. Fim de jogo!');
+          return true;
+        }
+        say(s, s.rank.length === 1 ? name + ' venceu! A briga agora é pelo 2º lugar.' : name + ' fechou em ' + s.rank.length + 'º lugar. Segue o jogo.');
+        endTurn(s, false);
         return true;
       }
       say(s, name + ' levou uma peça pra casa e joga de novo.');
@@ -193,7 +208,7 @@
         });
       });
     }
-    if (c === 'gelo') active(s).forEach(function (o) { if (o !== k && !s.frozen[o]) t.seats.push(o); });
+    if (c === 'gelo') playing(s).forEach(function (o) { if (o !== k && !s.frozen[o]) t.seats.push(o); });
     return t;
   }
 
@@ -251,7 +266,7 @@
   var api = {
     T: T, GOAL: GOAL, CARDS: CARDS, HAND_MAX: HAND_MAX,
     start: start, gsq: gsq, onTrack: onTrack, isSafe: isSafe, isCardSq: isCardSq,
-    active: active, shielded: shielded,
+    active: active, playing: playing, shielded: shielded,
     newRoom: newRoom, newGame: newGame, legalMoves: legalMoves,
     roll: roll, pass: pass, skip: skip, timeout: timeout, move: move,
     targets: targets, playable: playable, playCard: playCard

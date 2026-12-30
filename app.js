@@ -462,6 +462,12 @@
       var c = N.hands[me][N.hands[me].length - 1];
       setTimeout(function () { popCard(c, 'Você tirou', E.CARDS[c].d, COLORS[me]); }, 500);
     }
+    var nr = (N.rank || []).length, pr = (P.rank || []).length;
+    if (N.phase === 'play' && nr > pr) {   // alguém terminou e o jogo segue
+      var fk = N.rank[nr - 1];
+      banner(nr + 'º LUGAR'); confetti(); SND.win();
+      toast(N.seats[fk].name + (nr === 1 ? ' venceu! O jogo segue pelos outros lugares.' : ' fechou em ' + nr + 'º lugar.'));
+    }
     if (N.phase === 'play' && N.turn === me && P.turn !== me) setTimeout(function () { banner('SUA VEZ'); }, N.ev && (!P.ev || P.ev.id !== N.ev.id) ? 1500 : 250);
   }
 
@@ -619,9 +625,9 @@
   function updPlayers() {
     var h = '';
     E.active(S).forEach(function (k) {
-      var home = S.pieces[k].filter(function (p) { return p === E.GOAL; }).length;
+      var home = S.pieces[k].filter(function (p) { return p === E.GOAL; }).length, pos = (S.rank || []).indexOf(k);
       h += '<div class="pl' + (S.turn === k && S.phase === 'play' ? ' on' : '') + (S.frozen[k] ? ' ice' : '') + '"><span class="dot" style="background:' + COLORS[k] + '"></span><b>' +
-        esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">eu</span>' : '') + '<i>' + (inVoice(k) ? '🎙️ ' : '') + (S.frozen[k] ? '🧊 ' : '') + '🏠' + home + ' 🃏' + S.hands[k].length + '</i></div>';
+        esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">eu</span>' : '') + '<i>' + (inVoice(k) ? '🎙️ ' : '') + (pos >= 0 ? MEDALS[pos] + ' ' + (pos + 1) + 'º' : (S.frozen[k] ? '🧊 ' : '') + '🏠' + home + ' 🃏' + S.hands[k].length) + '</i></div>';
     });
     $('players').innerHTML = h;
     for (var k = 0; k < 4; k++) {
@@ -795,6 +801,7 @@
       else t = E.legalMoves(S).length ? 'Você anda ' + S.roll * S.mult + '. Toque na peça.' : 'Tirou ' + S.roll + '. Nada pra mover.';
     } else {
       t = 'Vez de ' + seatName(S.turn) + '.';
+      var mp = (S.rank || []).indexOf(me); if (mp >= 0) sub = 'Você já fechou em ' + (mp + 1) + 'º. Agora é só torcer e zoar.';
       if (me < 0) btn = '<button class="btn sm" data-act="room">Sou jogador</button>';
 
     }
@@ -803,6 +810,12 @@
     el.querySelector('strong').textContent = t; el.querySelector('span').textContent = sub;
   }
 
+  var MEDALS = ['🥇', '🥈', '🥉', '🫠'];
+  function podioHTML() {
+    var h = '<span class="label">Classificação</span><div class="seats">';
+    (S.rank || []).forEach(function (k, i) { h += '<div class="seat"><span class="medal">' + MEDALS[i] + '</span><span class="dot" style="background:' + COLORS[k] + '"></span>' + esc(seatName(k)) + '<small>' + (i + 1) + 'º lugar</small></div>'; });
+    return h + '</div>';
+  }
   function placarHTML() {
     var w = S.wins || [0, 0, 0, 0], rows = E.active(S).slice().sort(function (a, b) { return w[b] - w[a]; });
     var h = '<span class="label">Placar da sala</span><div class="seats">';
@@ -814,11 +827,11 @@
     if (S.phase !== 'over') { closeSheetIf('over'); return; }
     if (ui.overSeen) return;
     ui.overSeen = true;
-    var mine = S.winner === mySeat();
+    var mine = S.winner === mySeat(), myPos = (S.rank || []).indexOf(mySeat()), n = (S.rank || []).length;
     confetti();
     openSheet('over', '<div class="big">🏆</div><h2>' + esc(seatName(S.winner)) + ' venceu!</h2>' +
-      '<p>' + (mine ? 'Você levou todo mundo pra casa. Pode se gabar no grupo.' : 'Dessa vez não deu. A revanche existe pra isso.') + '</p>' +
-      placarHTML() +
+      '<p>' + (mine ? 'Você levou todo mundo pra casa. Pode se gabar no grupo.' : myPos === n - 1 && n > 2 ? 'Você fechou a fila. Alguém tinha que segurar a lanterna.' : myPos > 0 ? 'Você ficou em ' + (myPos + 1) + 'º. A revanche existe pra isso.' : 'Dessa vez não deu. A revanche existe pra isso.') + '</p>' +
+      podioHTML() + placarHTML() +
       (isHost() ? '<button class="btn pri" data-act="rematch">Revanche</button>' : '<p class="hint">Só o anfitrião chama a revanche.</p>') +
       '<button class="btn" data-act="close">Ver o tabuleiro</button>');
   }
@@ -972,7 +985,7 @@
 
   function rulesSheet() {
     var h = '<h2>Como joga</h2><div class="rules">' +
-      '<p><b>Objetivo.</b> Dar a volta no tabuleiro e levar todas as suas peças pro centro antes dos outros.</p>' +
+      '<p><b>Objetivo.</b> Dar a volta no tabuleiro e levar todas as suas peças pro centro antes dos outros. Quem chega primeiro vence, e o jogo continua pra definir 2º, 3º e 4º lugar.</p>' +
       '<p><b>Dado.</b> Você anda o que tirar. Com 6 você pode tirar peça da base e ainda joga de novo.</p>' +
       '<p><b>Captura.</b> Caiu em cima de um rival, ele volta pra base, você ganha uma carta e joga de novo. Nas casas com estrela ninguém é capturado.</p>' +
       '<p><b>Cartas.</b> Parou numa casa preta com interrogação, tirou carta. Dá pra segurar 3 e usar 1 por vez, sempre antes de jogar o dado.</p>' +
