@@ -47,6 +47,8 @@
   var SND = {
     dice: function () { for (var i = 0; i < 6; i++) rattle(i * 0.075, 0.05, 0.5); },
     move: function () { tone(520, 0, 0.1, 'triangle', 0.25, 800); },
+    chomp: function () { [0, 0.2].forEach(function (t) { rattle(t, 0.07, 0.7); tone(190, t, 0.08, 'square', 0.16, 85); }); },
+    step: function (n) { tone(560 + n * 45, 0, 0.07, 'triangle', 0.2, 880 + n * 45); },
     capture: function () { tone(420, 0, 0.38, 'sawtooth', 0.18, 80); tone(210, 0.1, 0.32, 'square', 0.09, 55); },
     home: function () { [523, 659, 784].forEach(function (f, i) { tone(f, i * 0.09, 0.2, 'triangle', 0.22); }); },
     card: function () { tone(880, 0, 0.1, 'sine', 0.2); tone(1320, 0.08, 0.18, 'sine', 0.2); },
@@ -63,20 +65,14 @@
     var mineNow = N.phase === 'play' && N.turn === me;
     if (!P || !P.pieces || P.phase === 'lobby') { if (mineNow) q('turn'); return; }
     if (N.lastRoll && (!P.lastRoll || P.lastRoll.id !== N.lastRoll.id) && N.lastRoll.seat !== me) q('dice');
-    var cap = false, home = false, moved = false, used = false, got = false, iced = false, k, i;
+    var used = false, got = false, iced = false, k;
     for (k = 0; k < 4; k++) {
-      for (i = 0; i < N.pieces[k].length; i++) {
-        var a = P.pieces[k][i], b = N.pieces[k][i];
-        if (a === undefined || a === b) continue;
-        if (b === null) cap = true; else if (b === E.GOAL) home = true; else moved = true;
-      }
       if (N.hands[k].length < P.hands[k].length) used = true;
       if (k === me && N.hands[k].length > P.hands[k].length) got = true;
       if (N.frozen[k] && !P.frozen[k]) iced = true;
     }
     if (used) q('use');
     if (iced) q('ice');
-    if (cap) q('capture'); else if (home) q('home'); else if (moved) q('move');
     if (got) q('card');
     if (N.phase === 'over' && P.phase !== 'over') q('win');
     else if (mineNow && P.turn !== me) { q('turn'); try { if (!muted && navigator.vibrate) navigator.vibrate(70); } catch (e) {} }
@@ -281,10 +277,10 @@
     keepInput(function () { view.innerHTML = h; });
   }
 
-  var pcEl = {};
+  var pcEl = {}, shown = {}, STEP = 135;
   function renderGame() {
     if (ui.view !== 'game') {
-      ui.view = 'game'; pcEl = {};
+      ui.view = 'game'; pcEl = {}; shown = {};
       view.innerHTML = '<section class="game"><div class="players" id="players"></div>' +
         '<div class="boardwrap"><svg id="board" viewBox="-3 -3 156 159" role="img" aria-label="Tabuleiro">' + boardSVG() + '</svg></div>' +
         '<div class="panel"><div class="status" id="status"></div><div class="play"><button class="die" id="die" data-act="roll" aria-label="Jogar o dado"></button><div class="hand" id="hand"></div></div></div></section>';
@@ -307,11 +303,31 @@
     }
   }
 
+  /* Bichinhos: cada peça tem olho, pisca, pula casa por casa e sai rodopiando quando é capturada. */
+  function stopAnim(el) { clearTimeout(el._t); el._busy = false; el.classList.remove('hopping', 'hop'); }
+  function runHop(el, path, goal) {
+    stopAnim(el); el._busy = true; el.classList.add('hopping');
+    if (el.parentNode.lastChild !== el) el.parentNode.appendChild(el);
+    var n = 0;
+    (function step() {
+      var xy = path[n];
+      el.style.transform = 'translate(' + xy[0] + 'px,' + xy[1] + 'px) scale(1)';
+      el.classList.remove('hop'); el.getBoundingClientRect(); el.classList.add('hop');
+      SND.step(n); n++;
+      el._t = setTimeout(n < path.length ? step : function () {
+        stopAnim(el);
+        if (goal) { el.classList.add('yay'); SND.home(); setTimeout(function () { el.classList.remove('yay'); }, 700); }
+        if (ui.view === 'game' && S) updPieces();
+      }, STEP);
+    })();
+  }
+
   function updPieces() {
     var layer = $('pcs'), me = mySeat();
     var legal = myTurn() && S.step === 'move' && !busy ? E.legalMoves(S) : [];
     var tg = ui.target ? E.targets(S, ui.target.c) : null;
-    var items = [], spots = {}, seen = {};
+    var items = [], spots = {}, seen = {}, fresh = S.lastRoll === null;
+    var hops = [], victims = [], slid = false;
     E.active(S).forEach(function (k) {
       S.pieces[k].forEach(function (p, i) {
         var xy = pieceXY(k, p, i);
@@ -328,16 +344,25 @@
       else if (n === 2) { off = [j ? 2.3 : -2.3, 0]; sc = 0.78; }
       else if (n === 3) { off = [[-2.3, -2], [2.3, -2], [0, 2.3]][j]; sc = 0.7; }
       else if (n >= 4) { off = [[-2.4, -2.4], [2.4, -2.4], [-2.4, 2.4], [2.4, 2.4]][j % 4]; sc = 0.62; }
-      var id = it.k + '_' + it.i, el = pcEl[id];
-      seen[id] = 1;
+      var id = it.k + '_' + it.i, el = pcEl[id], was = shown[id];
+      seen[id] = 1; shown[id] = it.p;
       var tf = 'translate(' + (it.xy[0] + off[0]) + 'px,' + (it.xy[1] + off[1]) + 'px) scale(' + sc + ')';
       if (!el) {
         el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
         el.setAttribute('class', 'pc'); el.dataset.k = it.k; el.dataset.i = it.i;
-        el.innerHTML = '<circle r="6.5" fill="transparent"/><circle class="sh" cy="1.2" r="3.7"/><circle class="body" r="3.6" fill="' + COLORS[it.k] + '"/>' +
-          '<circle class="shine" cx="-1.1" cy="-1.2" r="1"/><circle class="shield" r="5.3"/><circle class="ring" r="5.3"/>';
+        el.innerHTML = '<circle r="6.5" fill="transparent"/><g class="in"><circle class="sh" cy="1.2" r="3.7"/><circle class="body" r="3.6" fill="' + COLORS[it.k] + '"/>' +
+          '<g class="eyes" style="animation-delay:-' + (Math.random() * 4).toFixed(2) + 's"><circle class="eye" cx="-1.3" cy="-.6" r="1.1"/><circle class="eye" cx="1.3" cy="-.6" r="1.1"/>' +
+          '<circle class="pup" cx="-1.05" cy="-.5" r=".5"/><circle class="pup" cx="1.55" cy="-.5" r=".5"/></g>' +
+          '<path class="mouth" d="M-1 1.3Q0 2.3 1 1.3"/><ellipse class="maw" cy="1.3" rx="2" ry="1.7"/></g><circle class="shield" r="5.3"/><circle class="ring" r="5.3"/>';
         el.style.transform = tf; layer.appendChild(el); pcEl[id] = el;
-      } else el.style.transform = tf;
+      } else if (was !== undefined && was !== it.p && !fresh) {
+        if (it.p === null) victims.push(el);
+        else if (was === null && it.p === 0) hops.push({ el: el, path: [pieceXY(it.k, 0, it.i)], goal: false });
+        else if (was !== null && it.p > was && it.p - was <= 12) {
+          var path = []; for (var q = was + 1; q <= it.p; q++) path.push(pieceXY(it.k, q, it.i));
+          hops.push({ el: el, path: path, goal: it.p === E.GOAL });
+        } else { stopAnim(el); el.style.transform = tf; slid = true; }
+      } else if (!el._busy) el.style.transform = tf;
       var can = !ui.target && it.k === me && legal.indexOf(it.i) >= 0;
       var isT = false, sel = false;
       if (ui.target) {
@@ -346,24 +371,64 @@
       }
       el.classList.toggle('can', can); el.classList.toggle('tgt', isT); el.classList.toggle('sel', sel);
       el.classList.toggle('prot', E.onTrack(it.p) && E.shielded(S, it.k, it.i));
+      el.classList.toggle('party', S.phase === 'over' && it.k === S.winner);
       if (can || isT) top.push(el);
     });
-    Object.keys(pcEl).forEach(function (id) { if (!seen[id]) { pcEl[id].remove(); delete pcEl[id]; } });
-    top.forEach(function (el) { if (layer.lastChild !== el) layer.appendChild(el); });
+    Object.keys(pcEl).forEach(function (id) { if (!seen[id]) { stopAnim(pcEl[id]); pcEl[id].remove(); delete pcEl[id]; delete shown[id]; } });
+    top.forEach(function (el) { if (!el._busy && layer.lastChild !== el) layer.appendChild(el); });
+
+    var wait = 0;
+    hops.forEach(function (h) { wait = Math.max(wait, h.path.length * STEP); runHop(h.el, h.path, h.goal); });
+    if (slid) SND.move();
+    var eater = hops.length ? hops[0].el : null;
+    victims.forEach(function (el, n) {
+      stopAnim(el); el._busy = true;   // espera quem capturou chegar, leva a mordida e sai rodopiando pra base
+      var fly = function () {
+        el.classList.remove('eaten'); if (eater) eater.classList.remove('chomp');
+        el._busy = false; el.classList.add('ouch'); if (!n) SND.capture();
+        if (ui.view === 'game' && S) updPieces();
+        setTimeout(function () { el.classList.remove('ouch'); }, 650);
+      };
+      el._t = setTimeout(function () {
+        if (!eater) return fly();
+        el.classList.add('eaten'); eater.classList.add('chomp');
+        if (!n) {
+          SND.chomp();
+          var m = /translate\(([-\d.]+)px,\s*([-\d.]+)px/.exec(el.style.transform), t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          if (m) { t.setAttribute('class', 'nhac'); t.setAttribute('x', m[1]); t.setAttribute('y', +m[2] - 6); t.textContent = 'NHAC!'; layer.appendChild(t); setTimeout(function () { t.remove(); }, 800); }
+        }
+        el._t = setTimeout(fly, 480);
+      }, wait + 60);
+    });
   }
 
   var PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
   function pips(v) { var h = ''; for (var i = 0; i < 9; i++) h += '<u' + (PIPS[v].indexOf(i) >= 0 ? ' class="p"' : '') + '></u>'; return h; }
+  /* Dado em cubo de verdade: seis faces no espaço, e ele gira até a face sorteada. */
+  var FACE_ROT = { 1: [0, 0], 2: [90, 0], 3: [0, -90], 4: [0, 90], 5: [-90, 0], 6: [0, 180] }, dieSpin = 0, dieShown = 0;
+  function cubeHTML() {
+    var h = '<span class="stage"><span class="cube" id="cube">';
+    for (var v = 1; v <= 6; v++) h += '<span class="face f' + v + '">' + pips(v) + '</span>';
+    return h + '</span></span><span class="x2" id="x2" hidden>x2</span>';
+  }
+  function setDie(v, spin) {
+    var c = $('cube'); if (!c) return;
+    if (spin) dieSpin++; else if (v === dieShown && c.style.transform) return;
+    dieShown = v;
+    c.style.transition = spin ? 'transform .9s cubic-bezier(.15,.8,.25,1)' : 'none';
+    c.style.transform = 'rotateX(' + (FACE_ROT[v][0] + 720 * dieSpin) + 'deg) rotateY(' + (FACE_ROT[v][1] + 720 * dieSpin) + 'deg)';
+  }
   function canRoll() { return myTurn() && S.step === 'roll' && !ui.rolling && !busy && !ui.target; }
   function updDie() {
     var d = $('die'), ready = myTurn() && S.step === 'roll' && !ui.rolling && !ui.target;
+    if (!$('cube')) { d.innerHTML = cubeHTML(); dieShown = 0; }
     if (ui.rolling) return;
     var lr = S.lastRoll;
-    if (lr && lr.id !== ui.lastRollId) { d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); }
-    ui.lastRollId = lr ? lr.id : -1;
+    if (lr && lr.id !== ui.lastRollId && ui.lastRollId !== -1) setDie(lr.v, true); else setDie(lr ? lr.v : 1, false);
+    ui.lastRollId = lr ? lr.id : -2;
     d.disabled = !ready;
     d.classList.toggle('go', ready);
-    d.innerHTML = ready ? '<em>JOGAR<br>DADO</em>' + (S.mult === 2 ? '<span class="x2">x2</span>' : '') : (lr ? pips(lr.v) + (lr.x2 ? '<span class="x2">x2</span>' : '') : '<em>…</em>');
+    $('x2').hidden = !(ready ? S.mult === 2 : (lr && lr.x2));
   }
 
   function updHand() {
@@ -439,17 +504,14 @@
   function doRoll() {
     if (!canRoll()) return;
     var me = mySeat(), d = $('die');
-    ui.rolling = true; d.disabled = true; d.classList.remove('go'); d.classList.add('shake');
-    audio(); SND.dice();
-    var iv = setInterval(function () { d.innerHTML = pips(1 + Math.floor(Math.random() * 6)); }, 70);
+    var v = 1 + Math.floor(Math.random() * 6);
+    if (maoBoa() && Math.random() < 0.18) v = 6;
+    ui.rolling = true; d.disabled = true; d.classList.remove('go');
+    audio(); SND.dice(); setDie(v, true);
     setTimeout(function () {
-      clearInterval(iv);
-      var v = 1 + Math.floor(Math.random() * 6);
-      if (maoBoa() && Math.random() < 0.18) v = 6;
-      d.innerHTML = pips(v);
       commit(function (s) { if (s.phase !== 'play' || s.turn !== me || s.step !== 'roll') return false; E.roll(s, v); })
-        .then(function () { ui.rolling = false; d.classList.remove('shake'); if (S) { ui.lastRollId = S.lastRoll ? S.lastRoll.id : -1; render(); } });
-    }, 480);
+        .then(function () { ui.rolling = false; if (S) { ui.lastRollId = S.lastRoll ? S.lastRoll.id : -2; render(); } });
+    }, 880);
   }
 
   function useCard(hi, arg) {

@@ -63,7 +63,7 @@
     s.frozen = [0, 0, 0, 0];
     s.log = []; s.logId = 0;
     act.forEach(function (k) {
-      for (var i = 0; i < n; i++) s.pieces[k].push(i === 0 ? 0 : null); // uma peça já começa na rua
+      for (var i = 0; i < n; i++) s.pieces[k].push(null); // todo mundo começa dentro da casinha
       s.hands[k].push(randomCard(rng));
     });
     s.turn = act[Math.floor(rng() * act.length)];
