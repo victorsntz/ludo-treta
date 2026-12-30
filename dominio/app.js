@@ -568,12 +568,14 @@
   }
 
   /* ---------- mapa-múndi ----------
-     O desenho vem pronto de world.js: cada território é um conjunto de países reais, em projeção de Mercator.
-     Dois jeitos de pintar: por continente, como num tabuleiro (a ficha e a faixa da borda mostram o dono), ou por dono. */
+     O desenho vem de world.js: cada território é um conjunto de países reais, em projeção de Mercator.
+     Dois jeitos de pintar: por continente, como num tabuleiro (a ficha mostra o dono), ou por dono.
+     São dois desenhos empilhados: o de baixo (mar, água rasa, sombra e contorno da costa) nunca muda e fica numa camada só dele;
+     o de cima tem só o que muda (territórios, fichas, seta), então animação nenhuma manda redesenhar o mar. */
   var WORLD = E.WORLD, MAPW = WORLD.w, MAPH = WORLD.h, GEO = WORLD.terr, tEl = {}, lbEl = {}, shownO = {}, shownA = {};
   /* Cada território ganha um tom do continente diferente dos vizinhos, como em atlas: assim a divisão aparece sem depender só da linha. */
   var SHADE = (function () {
-    var steps = [0, 0.3, -0.16, 0.16, -0.3], out = [];
+    var steps = [0, 0.26, -0.13, 0.13, -0.24], out = [];
     E.T.forEach(function (t, i) {
       var used = {}; E.ADJ[i].forEach(function (j) { if (j < i && E.T[j].r === t.r) used[out[j]] = 1; });
       var k = 0; while (used[steps[k]] && k < steps.length - 1) k++;
@@ -581,55 +583,135 @@
     });
     return out;
   })();
-  function tint(hex, t) {   // t > 0 clareia, t < 0 escurece
-    var n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255], to = t > 0 ? 255 : 40, a = Math.abs(t);
+  function tint(hex, t) {   // t > 0 clareia, t < 0 escurece. Cor quase branca não tem pra onde clarear, então só escurece.
+    var n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255];
+    if (c[0] + c[1] + c[2] > 700) t = -Math.abs(t) * 0.7 - (t === 0 ? 0 : 0.02);
+    var to = t > 0 ? 255 : 60, a = Math.abs(t);
     return 'rgb(' + c.map(function (v) { return Math.round(v + (to - v) * a); }).join(',') + ')';
   }
-  function mapSVG() {
-    var w = MAPW, hh = MAPH, paths = '', i;
-    GEO.forEach(function (g) { paths += '<path fill-rule="evenodd" d="' + g.d + '"/>'; });
-    var h = '<rect x="1.5" y="6" width="' + (w - 3) + '" height="' + (hh - 3) + '" rx="18" fill="var(--ink)"/><rect class="sea" x="1.5" y="1.5" width="' + (w - 3) + '" height="' + (hh - 3) + '" rx="18"/>' +
-      '<defs><clipPath id="frame"><rect x="3" y="3" width="' + (w - 6) + '" height="' + (hh - 6) + '" rx="16.5"/></clipPath>';
-    GEO.forEach(function (g, n) { h += '<clipPath id="cp' + n + '"><path clip-rule="evenodd" d="' + g.d + '"/></clipPath>'; });
-    h += '</defs><g clip-path="url(#frame)">';
-    for (i = 1; i < 12; i++) h += '<line class="grid" x1="' + Math.round(i * w / 12) + '" y1="0" x2="' + Math.round(i * w / 12) + '" y2="' + hh + '"/>';
-    for (i = 1; i < 6; i++) h += '<line class="grid" x1="0" y1="' + Math.round(i * hh / 6) + '" x2="' + w + '" y2="' + Math.round(i * hh / 6) + '"/>';
-    WORLD.links.forEach(function (l) {   // rotas pelo mar. A que liga pelas bordas (Bering) sai por um lado e entra pelo outro.
-      var p = GEO[l[0]], q = GEO[l[1]];
-      if (l[2]) {
-        var a = p.x < q.x ? p : q, b = p.x < q.x ? q : p;
-        h += '<path class="bridge" data-a="' + l[0] + '" data-b="' + l[1] + '" d="M' + a.x + ' ' + a.y + 'L-6 ' + a.y + '"/><path class="bridge" data-a="' + l[0] + '" data-b="' + l[1] + '" d="M' + b.x + ' ' + b.y + 'L' + (w + 6) + ' ' + b.y + '"/>';
-      } else {
-        var mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2 - Math.min(26, Math.abs(p.x - q.x) * 0.2 + 5);
-        h += '<path class="bridge" data-a="' + l[0] + '" data-b="' + l[1] + '" d="M' + p.x + ' ' + p.y + 'Q' + mx.toFixed(1) + ' ' + my.toFixed(1) + ' ' + q.x + ' ' + q.y + '"/>';
-      }
+  var VB = [-12, -6, MAPW + 24, MAPH + 20], VBOX = 'viewBox="' + VB.join(' ') + '" preserveAspectRatio="xMidYMax meet"';   // sobrou altura? o mapa encosta embaixo e o Ártico aparece inteiro
+
+  /* Contorno arredondado. O dado é polígono de ponto em ponto (1:110m, serrilhado). Aqui cada quina vira uma curva de raio curto:
+     onde os trechos são curtos dá uma B-spline, onde são longos (fronteira em linha reta) a reta continua reta.
+     Ponto de encontro (três territórios, ou fronteira chegando na costa) fica preso no lugar, pra fronteira sair idêntica
+     dos dois lados. De quebra separa, por território, o trecho que é costa (g.coast, e g.shoal sem curva e com menos pontos,
+     pra faixa de água rasa) e junta a fronteira entre continentes (RIFT), que é desenhada mais grossa. */
+  var RIFT = '';
+  (function smoothWorld() {
+    var R = 3.2, own = {}, key = function (p) { return p[0] + '_' + p[1]; }, f = function (v) { return String(Math.round(v * 10) / 10); };
+    var rawPath = function (pts, close) {   // traçado simples pra água rasa: pula ponto a menos de 2,5 do anterior
+      var s = '', lx = 1e9, ly = 1e9, n = pts.length;
+      pts.forEach(function (p, i) { if (i && i < n - 1 && Math.abs(p[0] - lx) + Math.abs(p[1] - ly) < 2.5) return; s += (s ? 'L' : 'M') + Math.round(p[0]) + ' ' + Math.round(p[1]); lx = p[0]; ly = p[1]; });
+      return s + (close ? 'Z' : '');
+    };
+    var rings = GEO.map(function (g, n) {
+      if (/[^MLZ0-9 .\-]/.test(g.d)) return null;   // já veio com curva do gerador: não mexe
+      return g.d.split('Z').filter(Boolean).map(function (s) {
+        var pts = s.slice(1).split('L').map(function (p) { p = p.split(' '); return [+p[0], +p[1]]; });
+        pts.forEach(function (p) { var k = key(p); (own[k] = own[k] || {})[n] = 1; });
+        return pts;
+      });
     });
-    h += '<g class="land" transform="translate(0 3)">' + paths + '</g><g class="coast">' + paths + '</g>';
+    var extra = function (a, b) { for (var k in a) if (!b[k]) return true; return false; };
+    var toward = function (p, q) { var dx = q[0] - p[0], dy = q[1] - p[1], t = Math.min(0.5, R / (Math.sqrt(dx * dx + dy * dy) || 1)); return f(p[0] + dx * t) + ' ' + f(p[1] + dy * t); };
+    var other = function (n, a, b) { var m = -1, c = 0; for (var k in a) if (+k !== n && (!b || b[k])) { m = +k; c++; } return c ? m : -1; };
+    rings.forEach(function (rs, n) {
+      var d = '', COAST = '', COASTRAW = '';
+      if (!rs) { GEO[n].coast = GEO[n].shoal = GEO[n].d; return; }
+      rs.forEach(function (pts) {
+        var N = pts.length, pin = [], start = -1, i, j, k, ring = '';
+        for (i = 0; i < N; i++) {
+          var o = own[key(pts[i])];
+          pin[i] = extra(o, own[key(pts[(i + N - 1) % N])]) || extra(o, own[key(pts[(i + 1) % N])]);
+          if (pin[i] && start < 0) start = i;
+        }
+        var s0 = start < 0 ? 0 : start, P = pts[s0], last, arc = '', arcRaw = [], mid = -1, from = s0;
+        if (start < 0) { last = toward(P, pts[N - 1]); ring = 'M' + last; } else { last = f(P[0]) + ' ' + f(P[1]); ring = 'M' + last; arc = ring; arcRaw = [P]; }
+        for (k = start < 0 ? 0 : 1; k <= (start < 0 ? N - 1 : N); k++) {
+          j = (s0 + k) % N; P = pts[j];
+          var seg;
+          if (pin[j]) { last = f(P[0]) + ' ' + f(P[1]); seg = 'L' + last; }
+          else {
+            var a = toward(P, pts[(j + N - 1) % N]), b = toward(P, pts[(j + 1) % N]);
+            seg = (a !== last ? 'L' + a : '') + 'Q' + f(P[0]) + ' ' + f(P[1]) + ' ' + b; last = b;
+            if (mid < 0) mid = j;
+          }
+          if (k < N || !pin[j]) ring += seg;
+          if (start >= 0) {
+            arc += seg; arcRaw.push(P);
+            if (pin[j]) {   // fechou um trecho entre dois pontos presos: é costa ou é fronteira? com quem?
+              var m = mid >= 0 ? other(n, own[key(pts[mid])]) : other(n, own[key(pts[from])], own[key(P)]);
+              if (m < 0) { COAST += arc; COASTRAW += rawPath(arcRaw); }
+              else if (m > n && GEO[m].r !== GEO[n].r) RIFT += arc;
+              arc = 'M' + last; arcRaw = [P]; mid = -1; from = j;
+            }
+          }
+        }
+        ring += 'Z';
+        if (start < 0) { COAST += ring; COASTRAW += rawPath(pts, true); }   // ilha ou continente sem vizinho: tudo costa
+        d += ring;
+      });
+      GEO[n].ds = d; GEO[n].coast = COAST; GEO[n].shoal = COASTRAW;
+    });
+  })();
+
+  /* Camada de baixo: mar, água rasa, sombra e contorno da costa. Desenhada uma vez. */
+  function seaSVG() {
+    var h = '<defs>', shoal = '', shore = '';
     GEO.forEach(function (g, n) {
-      h += '<g class="t" data-t="' + n + '"><path class="fillp" fill-rule="evenodd" d="' + g.d + '"/><path class="band" d="' + g.d + '" clip-path="url(#cp' + n + ')"/><path class="edge" d="' + g.d + '"/></g>';
+      h += '<path id="tp' + n + '" d="' + (g.ds || g.d) + '"/>';
+      if (g.coast) { shoal += '<path d="' + g.shoal + '"/>'; shore += '<path d="' + g.coast + '"/>'; }   // um traçado por território: desenha bem mais rápido que um só do mundo inteiro
     });
-    h += '<g id="spokes"></g><line id="arrow" class="arrow" visibility="hidden"/>';
+    h += '<g id="tpAll" fill-rule="evenodd">' + GEO.map(function (g, n) { return '<use href="#tp' + n + '"/>'; }).join('') + '</g><g id="shoal">' + shoal + '</g></defs>';
+    // linha do Equador e os dois trópicos, bem de leve, e a rosa dos ventos no Índico
+    [[305.5, 't'], [372.5, 'eq'], [439.5, 't']].forEach(function (p) { h += '<line class="grat ' + p[1] + '" x1="-2000" y1="' + p[0] + '" x2="3000" y2="' + p[0] + '"/>'; });
+    h += '<use class="shoal s1" href="#shoal"/><use class="shoal s2" href="#shoal"/>' +
+      '<g class="rose" transform="translate(684 500)"><circle r="17"/><path class="r2" d="M0 -15L3.2 -3.2L15 0L3.2 3.2L0 15L-3.2 3.2L-15 0L-3.2 -3.2Z" transform="rotate(45)"/><path class="r1" d="M0 -27L4.6 -4.6L27 0L4.6 4.6L0 27L-4.6 4.6L-27 0L-4.6 -4.6Z"/><text y="-31">N</text></g>';
+    WORLD.links.forEach(function (l) { h += '<path class="route" d="' + routeD(l) + '"/>'; });
+    return h + '<use class="land" href="#tpAll" transform="translate(0 4.5)"/><use class="coast" href="#tpAll"/><g class="shore">' + shore + '</g>';
+  }
+  /* Rota pelo mar. A que liga pelas bordas (Bering) sai por um lado e entra pelo outro. */
+  function routeD(l) {
+    var p = GEO[l[0]], q = GEO[l[1]];
+    if (l[2]) { var a = p.x < q.x ? p : q, b = p.x < q.x ? q : p; return 'M' + a.x + ' ' + a.y + 'L-2000 ' + a.y + 'M' + b.x + ' ' + b.y + 'L3000 ' + b.y; }
+    var mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2 - Math.min(26, Math.abs(p.x - q.x) * 0.2 + 5);
+    return 'M' + p.x + ' ' + p.y + 'Q' + mx.toFixed(1) + ' ' + my.toFixed(1) + ' ' + q.x + ' ' + q.y;
+  }
+  /* Camada de cima: o que muda durante a partida. */
+  function mapSVG() {
+    var h = '<defs><marker id="ah" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.4" markerHeight="3.4" orient="auto"><path class="ahp" d="M1.2 1.2L9 5L1.2 8.8L3 5Z"/></marker>';
+    GEO.forEach(function (g, n) { h += '<clipPath id="cp' + n + '"><use href="#tp' + n + '" clip-rule="evenodd"/></clipPath>'; });
+    h += '</defs>';
+    GEO.forEach(function (g, n) {
+      h += '<g class="t" data-t="' + n + '"><use class="fillp" href="#tp' + n + '" fill-rule="evenodd"/><use class="band" href="#tp' + n + '" clip-path="url(#cp' + n + ')"/><use class="edge" href="#tp' + n + '"/></g>';
+    });
+    h += '<path class="rift" d="' + RIFT + '"/>';
+    WORLD.links.forEach(function (l) { h += '<path class="bridge" data-a="' + l[0] + '" data-b="' + l[1] + '"' + (l[2] ? ' data-w="1"' : '') + ' d="' + routeD(l) + '"/>'; });   // só aparece acesa, quando o território de saída está marcado
+    h += '<g id="spokes"></g><line id="arrowbg" class="arrow bg" visibility="hidden"/><line id="arrow" class="arrow" marker-end="url(#ah)" visibility="hidden"/>';
     GEO.forEach(function (g, n) {   // ficha com o número de tropas, numa camada por cima
-      h += '<g class="lb" data-t="' + n + '"><circle class="hit" cx="' + g.x + '" cy="' + g.y + '" r="14"/><circle class="badge" cx="' + g.x + '" cy="' + g.y + '" r="11.5"/><text class="num" x="' + g.x + '" y="' + (g.y + 4.5).toFixed(1) + '"></text>' +
-        (E.T[n].cap ? '<text class="capstar" x="' + (g.x + 11) + '" y="' + (g.y - 6).toFixed(1) + '">★</text>' : '') + '</g>';
+      h += '<g class="lb" data-t="' + n + '"><circle class="hit" cx="' + g.x + '" cy="' + g.y + '" r="14"/><circle class="bsh" cx="' + g.x + '" cy="' + (g.y + 2.4).toFixed(1) + '" r="10.5"/><circle class="badge" cx="' + g.x + '" cy="' + g.y + '" r="10.5"/><text class="num" x="' + g.x + '" y="' + (g.y + 4.4).toFixed(1) + '"></text>' +
+        (E.T[n].cap ? '<text class="capstar" x="' + (g.x + 10.5) + '" y="' + (g.y - 5.5).toFixed(1) + '">★</text>' : '') + '</g>';
     });
-    // legenda dos continentes num canto do tabuleiro, no Pacífico Sul
-    var keys = Object.keys(E.REGIONS), ly = hh - 46 - keys.length * 15;
-    h += '<g class="mlegend" transform="translate(20 ' + ly + ')"><rect class="mlbox" width="184" height="' + (34 + keys.length * 15) + '" rx="10"/><text class="mlt" x="12" y="19">Continente</text><text class="mlt mlr" x="140" y="19">seus</text><text class="mlt mlr" x="175" y="19">bônus</text>';
-    keys.forEach(function (r, n) {
-      var R = E.REGIONS[r], y = 37 + n * 15;
-      h += '<rect class="mlsw" x="12" y="' + (y - 9) + '" width="13" height="11" rx="3" fill="' + R.color + '"/><text class="mln" x="32" y="' + y + '">' + R.n + '</text><text class="mlp" data-r="' + r + '" x="140" y="' + y + '"></text><text class="mlb" x="175" y="' + y + '">+' + R.bonus + '</text>';
+    return h;
+  }
+  /* Legenda dos continentes: um cartão no canto do tabuleiro, por cima do Pacífico Sul. A coluna "seus" é preenchida em updMap. */
+  function legendHTML() {
+    var h = '<div class="mlegend"><div class="mlh"><b>Continente</b><span>seus</span><span>bônus</span></div>';
+    Object.keys(E.REGIONS).forEach(function (r) {
+      var R = E.REGIONS[r];
+      h += '<div><i style="background:' + R.color + '"></i><span>' + R.n + '</span><small class="mlp" data-r="' + r + '"></small><em>+' + R.bonus + '</em></div>';
     });
-    return h + '</g></g>';
+    return h + '</div>';
   }
 
   /* ---------- câmera do mapa: a roda do mouse aproxima onde o cursor está, arrastar move, duplo clique volta ---------- */
-  var cam = { x: 0, y: 0, k: 1 }, drag = null;
+  var cam = { x: VB[0], y: VB[1], k: 1 }, drag = null;
   function applyCam() {
     var svg = $('board'); if (!svg) return;
-    var fw = MAPW, fh = MAPH + 7, w = fw / cam.k, h = fh / cam.k;
-    cam.x = Math.max(0, Math.min(fw - w, cam.x)); cam.y = Math.max(0, Math.min(fh - h, cam.y));
-    svg.setAttribute('viewBox', cam.x.toFixed(2) + ' ' + cam.y.toFixed(2) + ' ' + w.toFixed(2) + ' ' + h.toFixed(2));
+    var fw = VB[2], fh = VB[3], w = fw / cam.k, h = fh / cam.k, top = cam.k > 1.01 ? -92 : VB[1];   // de perto dá pra subir até a ponta da Groenlândia
+    cam.x = Math.max(VB[0], Math.min(VB[0] + fw - w, cam.x)); cam.y = Math.max(top, Math.min(VB[1] + fh - h, cam.y));
+    var vb = cam.x.toFixed(2) + ' ' + cam.y.toFixed(2) + ' ' + w.toFixed(2) + ' ' + h.toFixed(2), sea = $('sea');
+    svg.setAttribute('viewBox', vb); if (sea) sea.setAttribute('viewBox', vb);   // os dois desenhos andam juntos
     svg.classList.toggle('zoomed', cam.k > 1.01);
     var z = $('btnZoomOut'); if (z) z.hidden = cam.k <= 1.01;
   }
@@ -703,7 +785,7 @@
   function renderGame() {
     if (ui.view !== 'game') {
       ui.view = 'game'; tEl = {}; lbEl = {}; shownO = {}; shownA = {};
-      view.innerHTML = '<section class="game"><div class="boardwrap"><svg id="board" class="map" viewBox="0 0 ' + MAPW + ' ' + (MAPH + 7) + '" role="img" aria-label="Mapa-múndi">' + mapSVG() + '</svg>' +
+      view.innerHTML = '<section class="game"><div class="boardwrap"><svg id="sea" class="map" ' + VBOX + ' aria-hidden="true">' + seaSVG() + '</svg><svg id="board" class="map" ' + VBOX + ' role="img" aria-label="Mapa-múndi">' + mapSVG() + '</svg>' + legendHTML() +
         '<div class="maptools"><button class="chip" id="btnZoomOut" data-act="zoomout" hidden>Ver o mapa todo</button><button class="chip" data-act="zoomin" aria-label="Aproximar" title="Aproximar (ou use a roda do mouse)">＋</button>' +
         '<button class="chip" id="btnMode" data-act="mode"></button></div></div>' +
         '<div class="dock"><div class="players" id="players"></div>' +
@@ -731,7 +813,7 @@
     var h = '';
     E.active(S).forEach(function (k) {
       var n = E.count(S, k), dead = n === 0;
-      h += '<div class="pl' + (S.turn === k && S.phase === 'play' ? ' on' : '') + (dead ? ' dead' : '') + (S.seats[k].pid === ME ? ' me' : '') + '"><span class="dot" style="background:' + COLORS[k] + '"></span><div class="who"><div><b>' +
+      h += '<div data-k="' + k + '" class="pl' + (S.turn === k && S.phase === 'play' ? ' on' : '') + (dead ? ' dead' : '') + (S.seats[k].pid === ME ? ' me' : '') + '"><span class="dot" style="background:' + COLORS[k] + '"></span><div class="who"><div><b>' +
         esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">você</span>' : '') + '</div><i title="territórios · tropas · cartas · reforço na próxima vez · pontos (valem se as rodadas acabarem)">' + (inVoice(k) ? '🎙️ ' : '') +
         (dead ? '💀 fora' : (S.away && S.away[k] ? '💤 ' : '') + '🚩' + n + ' 👥' + E.armies(S, k) + ' 🃏' + S.hands[k].length + ' <u>+' + E.income(S, k) + '</u>' + (S.cap ? ' ⭐' + E.score(S, k) : '')) + '</i></div></div>';
     });
@@ -741,20 +823,21 @@
   function updMap() {
     var me = mySeat(), mine = myTurn(), svg = $('board'), arrow = $('arrow'), top = [], choosing = mine && ui.from !== null, byOwner = ui.mode === 'dono';
     $('btnMode').textContent = byOwner ? 'Ver por continente' : 'Ver por dono';
+    svg.classList.toggle('dono', byOwner);
     svg.classList.toggle('caps', (E.cfg(S).capBonus || 0) > 0);   // estrela nas capitais só quando a partida usa capitais
-    svg.querySelectorAll('.mlp').forEach(function (el) {   // quantos territórios do continente são meus
+    document.querySelectorAll('.mlp').forEach(function (el) {   // quantos territórios do continente são meus
       var r = el.dataset.r, tot = 0, own = 0;
       E.T.forEach(function (t) { if (t.r === r) { tot++; if (S.terr[t.id].o === me) own++; } });
       el.textContent = me < 0 ? '' : own + '/' + tot; el.classList.toggle('full', me >= 0 && own === tot);
     });
     E.T.forEach(function (t) {
       var g = tEl[t.id], lb = lbEl[t.id], x = S.terr[t.id], i = t.id, can = false, tgt = false;
-      g.querySelector('.fillp').style.fill = byOwner ? COLORS[x.o] : tint(E.REGIONS[t.r].color, SHADE[i] - (t.r === 'F' ? 0.14 : 0));
+      g.querySelector('.fillp').style.fill = byOwner ? COLORS[x.o] : tint(E.REGIONS[t.r].color, SHADE[i]);
       // por continente: quem manda aparece só na ficha, que tem a cor do dono. Por dono: o país todo é do dono e a faixa lembra o continente.
       var band = g.querySelector('.band');
       band.style.display = byOwner ? '' : 'none';
       band.style.stroke = E.REGIONS[t.r].color;
-      lb.querySelector('.badge').style.fill = COLORS[x.o];
+      lb.querySelector('.badge').style.fill = COLORS[x.o]; lb.dataset.o = g.dataset.o = x.o;
       lb.querySelector('.num').textContent = x.a;
       if (mine && !busy) {
         if (S.step === 'reinforce') can = x.o === me;
@@ -777,15 +860,21 @@
       shownO[i] = x.o; shownA[i] = x.a;
       if (sel || sel2) top.push(g);
     });
-    top.forEach(function (g) { svg.querySelector('#arrow').parentNode.insertBefore(g, arrow); });
+    var abg = $('arrowbg');
+    top.forEach(function (g) { abg.parentNode.insertBefore(g, document.getElementById('spokes')); });
     svg.querySelectorAll('.bridge').forEach(function (b) {   // escolheu um território: as rotas pelo mar que saem dele acendem
-      b.classList.toggle('on', choosing && (+b.dataset.a === ui.from || +b.dataset.b === ui.from));
+      var ba = +b.dataset.a, bb = +b.dataset.b;   // escolhido o alvo, fica só a seta (e, na rota que dá a volta pela borda, o trecho que sai do território)
+      b.classList.toggle('on', choosing && (ba === ui.from || bb === ui.from) && (ui.to === null || (!!b.dataset.w && (ba === ui.to || bb === ui.to))));
     });
     if (mine && ui.from !== null && ui.to !== null) {
       var p = GEO[ui.from], q = GEO[ui.to];
-      arrow.setAttribute('x1', p.x); arrow.setAttribute('y1', p.y); arrow.setAttribute('x2', q.x); arrow.setAttribute('y2', q.y);
+      // rota que dá a volta pela borda do mapa (Bering): a seta entra pela borda do lado do alvo, em vez de riscar o mapa inteiro
+      if (WORLD.links.some(function (l) { return l[2] && ((l[0] === ui.from && l[1] === ui.to) || (l[1] === ui.from && l[0] === ui.to)); })) p = { x: q.x > p.x ? q.x + 150 : q.x - 150, y: q.y };
+      var adx = q.x - p.x, ady = q.y - p.y, al = Math.sqrt(adx * adx + ady * ady) || 1, a0 = Math.min(13, al * 0.3) / al, a1 = Math.min(17, al * 0.4) / al;   // a seta sai da beira de uma ficha e para na beira da outra
+      arrow.setAttribute('x1', p.x + adx * a0); arrow.setAttribute('y1', p.y + ady * a0); arrow.setAttribute('x2', q.x - adx * a1); arrow.setAttribute('y2', q.y - ady * a1);
       arrow.setAttribute('visibility', 'visible');
     } else arrow.setAttribute('visibility', 'hidden');
+    ['x1', 'y1', 'x2', 'y2', 'visibility'].forEach(function (a) { abg.setAttribute(a, arrow.getAttribute(a) || 0); });   // a seta tem um contorno de tinta por baixo
   }
 
   function stepper(act, label) {
@@ -1193,7 +1282,7 @@
     var x = S.terr[i], g = GEO[i], h = '';
     E.ADJ[i].forEach(function (j) {
       var q = GEO[j], wrap = WORLD.links.some(function (l) { return l[2] && ((l[0] === i && l[1] === j) || (l[0] === j && l[1] === i)); });
-      if (wrap) h += '<line x1="' + g.x + '" y1="' + g.y + '" x2="' + (g.x < q.x ? -6 : MAPW + 6) + '" y2="' + g.y + '"/><line x1="' + q.x + '" y1="' + q.y + '" x2="' + (g.x < q.x ? MAPW + 6 : -6) + '" y2="' + q.y + '"/>';
+      if (wrap) h += '<line x1="' + g.x + '" y1="' + g.y + '" x2="' + (g.x < q.x ? -2000 : 3000) + '" y2="' + g.y + '"/><line x1="' + q.x + '" y1="' + q.y + '" x2="' + (g.x < q.x ? 3000 : -2000) + '" y2="' + q.y + '"/>';
       else h += '<line x1="' + g.x + '" y1="' + g.y + '" x2="' + q.x + '" y2="' + q.y + '"/>';
       h += '<circle cx="' + q.x + '" cy="' + q.y + '" r="13.5"/>';
     });
@@ -1212,6 +1301,8 @@
   }
   document.addEventListener('mousemove', function (e) {
     var tg = e.target.closest && e.target.closest('svg [data-t]');
+    var bd = $('board'), pl = e.target.closest && e.target.closest('.pl[data-k]');   // passou o mouse num jogador do placar: só o que é dele fica aceso
+    if (bd) { if (pl) bd.dataset.hl = pl.dataset.k; else delete bd.dataset.hl; }
     hover(tg && S && S.terr && ui.view === 'game' ? +tg.dataset.t : null);
   });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && CODE && !busy) pull().catch(function () {}); });

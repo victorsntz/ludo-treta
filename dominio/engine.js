@@ -9,12 +9,12 @@
   /* O mapa vem de world.js: territórios feitos de países reais, quem faz fronteira com quem e as rotas pelo mar. */
   var WORLD = (typeof module !== 'undefined' && module.exports) ? require('./world.js') : root.DominioWorld;
   var REGIONS = {
-    N: { n: 'América do Norte', s: 'A. Norte', bonus: 5, color: '#ff8fd0' },
-    S: { n: 'América do Sul',   s: 'A. Sul',   bonus: 3, color: '#c98a5a' },
-    E: { n: 'Europa',           s: 'Europa',   bonus: 5, color: '#a98bff' },
-    F: { n: 'África',           s: 'África',   bonus: 4, color: '#ffffff' },
-    A: { n: 'Ásia',             s: 'Ásia',     bonus: 7, color: '#2fd6d9' },
-    O: { n: 'Oceania',          s: 'Oceania',  bonus: 2, color: '#8b8698' }
+    N: { n: 'América do Norte', s: 'A. Norte', bonus: 5, color: '#5ed3d6' },
+    S: { n: 'América do Sul',   s: 'A. Sul',   bonus: 3, color: '#cdec70' },
+    E: { n: 'Europa',           s: 'Europa',   bonus: 5, color: '#ff7aae' },
+    F: { n: 'África',           s: 'África',   bonus: 4, color: '#ffdda6' },
+    A: { n: 'Ásia',             s: 'Ásia',     bonus: 7, color: '#c4b3ff' },
+    O: { n: 'Oceania',          s: 'Oceania',  bonus: 2, color: '#fff9ee' }
   };
   /* Uma capital por continente. Quem controla o território da capital ganha tropas a mais todo turno (capBonus do modo). */
   var CAPITALS = { 'Costa Leste': 'Washington', 'Brasil': 'Brasília', 'Europa Ocidental': 'Paris', 'Egito e Sudão': 'Cairo', 'China': 'Pequim', 'Austrália Oriental': 'Camberra' };
