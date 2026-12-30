@@ -18,7 +18,16 @@
   };
   /* Uma capital por continente. Quem controla o território da capital ganha tropas a mais todo turno (capBonus do modo). */
   var CAPITALS = { 'Costa Leste': 'Washington', 'Brasil': 'Brasília', 'Europa Ocidental': 'Paris', 'Egito e Sudão': 'Cairo', 'China': 'Pequim', 'Austrália Oriental': 'Camberra' };
-  var T = WORLD.terr.map(function (t, i) { return { id: i, n: t.n, r: t.r, cap: CAPITALS[t.n] || null }; });
+  /* Nome curto, pra caber escrito no mapa. O nome inteiro aparece ao passar o mouse. */
+  var SHORT = {
+    'América Central': 'Am. Central', 'Venezuela e Guianas': 'Venezuela', 'Colômbia e Equador': 'Colômbia', 'Bolívia e Paraguai': 'Bolívia',
+    'Argentina e Uruguai': 'Argentina', 'Países Nórdicos': 'Nórdicos', 'Ilhas Britânicas': 'Britânicas', 'Europa Ocidental': 'Eur. Ocidental',
+    'Europa Central': 'Eur. Central', 'Itália e Bálcãs': 'Bálcãs', 'Leste Europeu': 'Leste Europeu', 'Egito e Sudão': 'Egito',
+    'África Ocidental': 'Áfr. Ocidental', 'África Central': 'Áfr. Central', 'África Oriental': 'Áfr. Oriental', 'África Austral': 'Áfr. Austral',
+    'Turquia e Cáucaso': 'Turquia', 'Paquistão e Afeganistão': 'Paquistão', 'Tibete e Xinjiang': 'Tibete', 'Coreia e Japão': 'Japão',
+    'Indonésia e Filipinas': 'Indonésia', 'Austrália Ocidental': 'Austrália Oc.', 'Austrália Oriental': 'Austrália Or.', 'Nova Zelândia': 'N. Zelândia'
+  };
+  var T = WORLD.terr.map(function (t, i) { return { id: i, n: t.n, s: SHORT[t.n] || t.n, r: t.r, cap: CAPITALS[t.n] || null }; });
   var ADJ = WORLD.adj, BRIDGES = WORLD.links;
   var NT = T.length, HAND_MAX = 5, NREG = Object.keys(REGIONS).length;
 

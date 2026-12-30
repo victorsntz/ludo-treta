@@ -91,7 +91,7 @@
     var mineNow = N.phase === 'play' && N.turn === me;
     if (!P || !P.terr || P.phase === 'lobby') { if (mineNow) q('turn'); return; }
     var grew = false, k;
-    if (N.battle && (!P.battle || P.battle.id !== N.battle.id)) { q('dice'); wait += 260; q(N.battle.took ? 'take' : 'hit'); }
+    if (N.battle && (!P.battle || P.battle.id !== N.battle.id)) { q('dice'); wait += 620 + (N.battle.ad.length + N.battle.dd.length) * 115; q(N.battle.took ? 'take' : 'hit'); }
     else {
       for (k = 0; k < N.terr.length; k++) if (N.terr[k].o === P.terr[k].o && N.terr[k].a > P.terr[k].a) grew = true;
       if (grew) q(P.step === 'reinforce' ? 'place' : 'march');
@@ -471,6 +471,7 @@
   var PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
   function pips(v) { var h = ''; for (var i = 0; i < 9; i++) h += '<u' + (PIPS[v].indexOf(i) >= 0 ? ' class="p"' : '') + '></u>'; return h; }
   /* Batalha na tela de todo mundo: quem contra quem, os dados lado a lado e quanto cada um perdeu. */
+  /* A batalha em três tempos: os dados rolam, param um por um, e só então aparece quem perdeu cada comparação. */
   function battlePop(N) {
     var b = N.battle, old = document.querySelector('.battlepop'); if (old) old.remove();
     var el = document.createElement('div'); el.className = 'battlepop';
@@ -479,7 +480,7 @@
       for (var i = 0; i < 3; i++) {
         if (dice[i] === undefined) { h += '<span></span>'; continue; }
         var lost = other[i] !== undefined && (atk ? dice[i] <= other[i] : dice[i] < other[i]);
-        h += '<span class="mini' + (lost ? ' lost' : '') + '" style="background:' + color + ';animation-delay:' + (i * 0.06) + 's">' + pips(dice[i]) + '</span>';
+        h += '<span class="mini rolling' + (lost ? ' lost' : (other[i] !== undefined ? ' won' : '')) + '" data-v="' + dice[i] + '" style="background:' + color + '">' + pips(1 + Math.floor(Math.random() * 6)) + '</span>';
       }
       return h;
     };
@@ -490,10 +491,22 @@
     el.querySelector('.d').textContent = dn; el.querySelector('.d').style.background = COLORS[b.d];
     el.querySelector('.bp-t').textContent = E.T[b.from].n + ' contra ' + E.T[b.to].n + (b.n > 1 ? ' · ' + b.n + ' rodadas, aqui a última' : '');
     el.querySelector('.bp-r').textContent = b.took ? an + ' TOMOU ' + E.T[b.to].n.toUpperCase() + '!' : an + ' perdeu ' + b.la + ' · ' + dn + ' perdeu ' + b.ld;
-    // aparece em cima do mapa, sem tampar o painel de comandos
+    if (b.took) el.classList.add('took');
+    // aparece em cima do mapa, do lado oposto ao da briga, sem tampar o painel de comandos
     var host = document.querySelector('.boardwrap') || $('fx');
     el.style.left = (GEO[b.from].x + GEO[b.to].x) / 2 < MAPW / 2 ? '72%' : '28%';
-    host.appendChild(el); setTimeout(function () { el.remove(); }, 2600);
+    host.appendChild(el);
+    var dice = [].slice.call(el.querySelectorAll('.mini'));
+    var spin = setInterval(function () {   // enquanto rola, cada dado fica trocando de face
+      dice.forEach(function (d) { if (d.classList.contains('rolling')) d.innerHTML = pips(1 + Math.floor(Math.random() * 6)); });
+    }, 75);
+    dice.forEach(function (d, i) {         // os dados param um depois do outro, com uma batida
+      setTimeout(function () { d.innerHTML = pips(+d.dataset.v); d.classList.remove('rolling'); d.classList.add('landed'); SND.tick(); }, 620 + i * 115);
+    });
+    var done = 620 + dice.length * 115 + 180;
+    setTimeout(function () { clearInterval(spin); el.classList.add('judged'); }, done);   // agora sim: quem perdeu apaga e o resultado aparece
+    setTimeout(function () { el.remove(); }, done + 2100);
+    return done;
   }
   function eventDiff(P, N) {
     if (!P || !N || !P.terr || !N.terr || N.phase === 'lobby' || P.phase === 'lobby') return;
@@ -677,6 +690,27 @@
     var mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2 - Math.min(26, Math.abs(p.x - q.x) * 0.2 + 5);
     return 'M' + p.x + ' ' + p.y + 'Q' + mx.toFixed(1) + ' ' + my.toFixed(1) + ' ' + q.x + ' ' + q.y;
   }
+  /* Onde escrever o nome de cada território: embaixo da ficha se couber, senão em cima, à direita ou à esquerda.
+     Se não couber em lugar nenhum sem trombar em ficha ou em outro nome (Europa, Oriente Médio), o nome só aparece com zoom. */
+  var NAMEF = 9.6;
+  function layoutNames() {
+    var boxes = [[-12, MAPH - 158, 268, MAPH + 8], [MAPW - 190, -6, MAPW + 12, 44]], out = [];   // legenda e botões do canto
+    GEO.forEach(function (g) { boxes.push([g.x - 12.5, g.y - 12.5, g.x + 12.5, g.y + 14]); });
+    var hit = function (r) { return boxes.some(function (b) { return r[0] < b[2] && r[2] > b[0] && r[1] < b[3] && r[3] > b[1]; }); };
+    var crowd = function (i) { return GEO.filter(function (g) { return Math.hypot(g.x - GEO[i].x, g.y - GEO[i].y) < 60; }).length; };
+    GEO.map(function (g, i) { return i; }).sort(function (a, b) { return crowd(a) - crowd(b); }).forEach(function (i) {
+      var g = GEO[i], w = E.T[i].s.length * NAMEF * 0.56 + 3, h = NAMEF + 1.5;
+      var c = [[g.x - w / 2, g.y + 14.5], [g.x - w / 2, g.y - 13 - h], [g.x + 14, g.y - h / 2], [g.x - 14 - w, g.y - h / 2]], pick = null;
+      for (var k = 0; k < c.length && !pick; k++) {
+        var r = [c[k][0], c[k][1], c[k][0] + w, c[k][1] + h];
+        if (r[0] > 2 && r[2] < MAPW - 2 && r[1] > 2 && r[3] < MAPH - 2 && !hit(r)) pick = r;
+      }
+      if (pick) boxes.push(pick);
+      var q = pick || [c[0][0], c[0][1], c[0][0] + w, c[0][1] + h];
+      out[i] = { x: (q[0] + q[2]) / 2, y: q[3] - 2.4, far: !pick };
+    });
+    return out;
+  }
   /* Camada de cima: o que muda durante a partida. */
   function mapSVG() {
     var h = '<defs><marker id="ah" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.4" markerHeight="3.4" orient="auto"><path class="ahp" d="M1.2 1.2L9 5L1.2 8.8L3 5Z"/></marker>';
@@ -688,6 +722,11 @@
     h += '<path class="rift" d="' + RIFT + '"/>';
     WORLD.links.forEach(function (l) { h += '<path class="bridge" data-a="' + l[0] + '" data-b="' + l[1] + '"' + (l[2] ? ' data-w="1"' : '') + ' d="' + routeD(l) + '"/>'; });   // só aparece acesa, quando o território de saída está marcado
     h += '<g id="spokes"></g><line id="arrowbg" class="arrow bg" visibility="hidden"/><line id="arrow" class="arrow" marker-end="url(#ah)" visibility="hidden"/>';
+    var NP = layoutNames();
+    GEO.forEach(function (g, n) {   // nome do território escrito no mapa
+      h += '<text class="tn' + (NP[n].far ? ' far' : '') + '" x="' + NP[n].x.toFixed(1) + '" y="' + NP[n].y.toFixed(1) + '">' + E.T[n].s + '</text>';
+      if (E.T[n].cap) h += '<text class="tn city far" x="' + (g.x + 19) + '" y="' + (g.y - 9).toFixed(1) + '">' + E.T[n].cap + '</text>';
+    });
     GEO.forEach(function (g, n) {   // ficha com o número de tropas, numa camada por cima
       h += '<g class="lb" data-t="' + n + '"><circle class="hit" cx="' + g.x + '" cy="' + g.y + '" r="14"/><circle class="bsh" cx="' + g.x + '" cy="' + (g.y + 2.4).toFixed(1) + '" r="10.5"/><circle class="badge" cx="' + g.x + '" cy="' + g.y + '" r="10.5"/><text class="num" x="' + g.x + '" y="' + (g.y + 4.4).toFixed(1) + '"></text>' +
         (E.T[n].cap ? '<text class="capstar" x="' + (g.x + 10.5) + '" y="' + (g.y - 5.5).toFixed(1) + '">★</text>' : '') + '</g>';
