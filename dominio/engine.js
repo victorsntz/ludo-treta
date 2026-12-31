@@ -61,7 +61,9 @@
       n: 'Rápida', hint: 'Tem teto de rodadas, que muda com a mesa: 20 com 2 jogadores, 14 com 3, 11 com 4, 9 com 5 e 8 com 6. Costuma durar perto de 1 hora, no máximo 2.',
       cap: { 2: 20, 3: 14, 4: 11, 5: 9, 6: 8 }, atk: 3, def: 3, div: 2, min: 3, start: 1, adv: 0,
       // com pouca gente na mesa cada um recebe muita tropa por turno: a troca começa mais alta pra carta fazer diferença
-      trade: { 2: [8, 10, 12, 15, 20, 25], 3: [6, 8, 10, 12, 15, 20], 4: [6, 8, 10, 12, 15, 20], 5: [5, 7, 9, 11, 13, 16], 6: [5, 7, 9, 11, 13, 16] }, tradeStep: 5,
+      // nas mesas de 4, 5 e 6 a troca sobe de 2 em 2 até o fim da tabela: com o salto de 5 as trocas do fim da partida passavam de 40 tropas
+      trade: { 2: [8, 10, 12, 15, 20, 25], 3: [6, 8, 10, 12, 15, 20], 4: [6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28],
+               5: [5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27], 6: [5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27] }, tradeStep: 5,
       startCards: 1,   // cada um começa com uma carta: a primeira troca chega uma rodada antes
       // goal fica de reserva: toda carta do baralho abaixo traz a própria meta (n). Só valeria pra uma carta nova sem n
       goal: { count: { 2: 30, 3: 22, 4: 18, 5: 15, 6: 13 }, strong: { 2: 15, 3: 11, 4: 9, 5: 8, 6: 7 }, spread: { 2: 22, 3: 17, 4: 14, 5: 12, 6: 10 }, regn: { 2: 24, 3: 18, 4: 15, 5: 13, 6: 12 } },
@@ -72,7 +74,7 @@
       // metas das mesas de 5 e 6 afinadas em simulação: a carta da Ásia e a de presença nos 6 continentes ficam de fora, porque com
       // tão pouco território por pessoa quase ninguém cumpria
       pool: [
-        { t: 'count', n: { 2: 31, 3: 24, 4: 19, 5: 15, 6: 14 } },
+        { t: 'count', n: { 2: 31, 3: 24, 4: 19, 5: 16, 6: 14 } },
         { t: 'strong', a: 3, min: 3, n: { 3: 15, 4: 13, 5: 11, 6: 10 } },
         { t: 'spread', per: 1, max: 4, n: { 2: 30, 3: 21, 4: 14 } },
         { t: 'regn', r: ['S'], n: { 2: 30, 3: 26, 4: 20, 5: 16, 6: 14 } },
@@ -157,8 +159,11 @@
   function drawCard(s, rng) {
     if (!cfg(s).terrCards) return randomCard(rng);
     if (!s.deck || !s.deck.length) {   // acabou o monte: as cartas já trocadas voltam embaralhadas
+      // o descarte volta inteiro. Só o baralho novo (sem descarte nenhum) tira o que já está na mão de alguém:
+      // filtrar o descarte também fazia o coringa descartado sumir quando o outro coringa estava numa mão
       var held = {}; s.hands.forEach(function (h) { h.forEach(function (c) { held[c] = (held[c] || 0) + 1; }); });
-      s.deck = shuffle((s.discard && s.discard.length ? s.discard : buildDeck(rng)).filter(function (c) { if (held[c]) { held[c]--; return false; } return true; }), rng);
+      var back = !!(s.discard && s.discard.length);
+      s.deck = shuffle(back ? s.discard.slice() : buildDeck(rng).filter(function (c) { if (held[c]) { held[c]--; return false; } return true; }), rng);
       s.discard = [];
     }
     return s.deck.length ? s.deck.pop() : randomCard(rng);
@@ -495,6 +500,7 @@
     if (left === 0) {
       s.out.push({ k: d, by: k });
       while (s.hands[d].length && s.hands[k].length < HAND_MAX) s.hands[k].push(s.hands[d].shift());
+      if (s.discard) s.hands[d].forEach(function (c) { s.discard.push(c); });   // o que não coube na mão vai pro descarte, pra voltar ao monte
       s.hands[d] = [];
       say(s, nm(s, d) + ' foi varrido do mapa por ' + nm(s, k) + '!');
     }
@@ -574,11 +580,15 @@
       return claim(s, t, rng);
     }
     say(s, nm(s, k) + ' dormiu no ponto. O jogo passou a vez.');
-    if (s.step === 'reinforce' && s.pool > 0) {
-      var mine = []; s.terr.forEach(function (x, i) { if (x.o === k) mine.push(i); });
-      var border = mine.filter(function (i) { return ADJ[i].some(function (j) { return s.terr[j].o !== k; }); });
-      var where = border.length ? border : mine;
-      while (s.pool > 0) { s.terr[where[Math.floor(rng() * where.length)]].a++; s.pool--; }
+    if (s.step === 'reinforce') {
+      if (s.pool > 0) {
+        var mine = []; s.terr.forEach(function (x, i) { if (x.o === k) mine.push(i); });
+        var border = mine.filter(function (i) { return ADJ[i].some(function (j) { return s.terr[j].o !== k; }); });
+        var where = border.length ? border : mine;
+        while (s.pool > 0) { s.terr[where[Math.floor(rng() * where.length)]].a++; s.pool--; }
+      }
+      // o que o jogador já colocou e não confirmou vale como confirmado: sem isso, objetivo cumprido no reforço passava batido
+      s.placed = {};
       if (finishIfDone(s, k)) return true;
     }
     endTurn(s, rng);
