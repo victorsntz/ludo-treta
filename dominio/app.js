@@ -90,7 +90,7 @@
     var grew = false, k;
     if (N.battle && (!P.battle || P.battle.id !== N.battle.id)) { q('dice'); wait += 620 + (N.battle.ad.length + N.battle.dd.length) * 115; q(N.battle.took ? 'take' : 'hit'); }
     else {
-      for (k = 0; k < N.terr.length; k++) if (N.terr[k].o === P.terr[k].o && N.terr[k].a > P.terr[k].a) grew = true;
+      for (k = 0; k < N.terr.length; k++) if ((N.terr[k].o === P.terr[k].o && N.terr[k].a > P.terr[k].a) || (P.terr[k].o < 0 && N.terr[k].o >= 0)) grew = true;
       if (grew) q(P.step === 'reinforce' ? 'place' : 'march');
     }
     if ((N.trades || 0) > (P.trades || 0)) q('trade');
@@ -511,6 +511,9 @@
   function winLocked(st, k) {   // objetivo cumprido cedo demais: ainda não vale a vitória
     return !!st && st.phase === 'play' && k >= 0 && !!st.obj && !!st.obj[k] && (st.round || 1) < winFrom(st) && !!E.objDone && E.objDone(st, k);
   }
+  var PICKHINT = ['O jogo divide os territórios e a partida já começa no reforço. É o começo mais rápido.',
+    'O mapa começa vazio e cada um escolhe um território por vez, até fechar. Quem joga por último escolhe primeiro. O objetivo secreto só sai depois.'];
+  function picking(st) { return !!st && st.phase === 'play' && st.step === 'pick'; }
   function eventDiff(P, N) {
     if (!P || !N || !P.terr || !N.terr || N.phase === 'lobby' || P.phase === 'lobby') return;
     var me = N.seats.findIndex(function (x) { return x && x.pid === ME; });
@@ -521,7 +524,8 @@
     }
     var no = (N.out || []).length, po = (P.out || []).length;
     if (no > po) { var o = N.out[no - 1]; if (o.k === me) banner('VOCÊ CAIU'); else toast(N.seats[o.k].name + ' foi varrido do mapa.'); }
-    if (N.phase === 'play' && N.turn === me && P.turn !== me) setTimeout(function () { banner('SUA VEZ'); }, 300);
+    if (N.phase === 'play' && N.turn === me && P.turn !== me && !picking(N)) setTimeout(function () { banner('SUA VEZ'); }, 300);
+    if (picking(P) && N.phase === 'play' && !picking(N)) toast('Mapa fechado! Agora cada um vê o seu objetivo.');
     if (me >= 0 && N.phase === 'play' && N.obj && P.obj && N.obj[me] && P.obj[me]) {   // avisos que só o dono do objetivo vê
       if (N.obj[me].t === 'kill' && P.obj[me].t === 'kill' && N.obj[me].k !== P.obj[me].k && N.seats[N.obj[me].k]) toast('Seu alvo mudou. Agora é ' + N.seats[N.obj[me].k].name + '.');
       else if (winLocked(N, me) && !winLocked(P, me)) toast('Objetivo cumprido! A vitória só vale a partir da rodada ' + winFrom(N) + '. Segure até lá.');
@@ -550,16 +554,17 @@
       if (el > TURN_MS - 5500 && el <= TURN_MS) SND.tick();
       if (el <= TURN_MS) return;
       ui.lastChange = Date.now() - TURN_MS + 6000;
-      commit(function (s) { if (s.phase !== 'play' || s.turn !== me) return false; E.timeout(s, Math.random); }).then(function (ok) { if (ok) toast('Seu tempo acabou. O jogo passou a sua vez.'); });
+      var wasPick = picking(S);
+      commit(function (s) { if (s.phase !== 'play' || s.turn !== me) return false; E.timeout(s, Math.random); }).then(function (ok) { if (ok) toast(wasPick ? 'Seu tempo acabou. O jogo escolheu um território por você.' : 'Seu tempo acabou. O jogo passou a sua vez.'); });
       return;
     }
     // quem está na vez sumiu: depois de uma folga, outro jogador passa a vez por ele (um de cada vez, pela ordem da mesa)
     // quem já perdeu a vez por tempo é tratado como ausente: a mesa espera só 15 segundos por ele
     var act = E.active(S), rank = (act.indexOf(me) - act.indexOf(S.turn) + act.length) % act.length, lim = S.away && S.away[S.turn] ? 15000 : TURN_MS;
     if (el > lim + 4000 + rank * 2500) {
-      var t0 = S.turn, n0 = S.turns;
+      var t0 = S.turn, n0 = S.turns + (S.picks || 0);   // na montagem a vez roda sem fechar turno: conta as escolhas também
       ui.lastChange = Date.now() - TURN_MS; // se não der certo, tenta de novo depois de outra folga
-      commit(function (s) { if (s.phase !== 'play' || s.turn !== t0 || s.turns !== n0) return false; E.timeout(s, Math.random); });
+      commit(function (s) { if (s.phase !== 'play' || s.turn !== t0 || s.turns + (s.picks || 0) !== n0) return false; E.timeout(s, Math.random); });
     }
   }
 
@@ -805,7 +810,7 @@
   function renderLobby() {
     ui.view = 'lobby'; closeSheetIf('over');
     var me = mySeat(), n = E.active(S).length, hostSeat = S.seats.find(function (x) { return x && x.pid === S.host; });
-    var mode = E.MODES[S.opts && S.opts.mode] ? S.opts.mode : 'rapida', M = E.MODES[mode];
+    var mode = E.MODES[S.opts && S.opts.mode] ? S.opts.mode : 'rapida', M = E.MODES[mode], pick = !!(S.opts && S.opts.pick);
     var wa = 'https://wa.me/?text=' + encodeURIComponent('Bora jogar Domínio Treta? Abre no computador e entra na minha sala: ' + shareLink());
     var h = '<section class="stack home"><div class="card stack"><span class="label">Sala</span><div class="code">' + esc(CODE) + '</div>' +
       '<p class="hint">Mande o link pra galera. Quem abrir já cai nesta sala.</p>' +
@@ -822,8 +827,11 @@
       h += '<span class="label">Tipo de partida</span><div class="seg">' + Object.keys(E.MODES).map(function (m) {
         return '<button data-act="modo" data-v="' + m + '" aria-pressed="' + (m === mode) + '">' + E.MODES[m].n + '</button>'; }).join('') + '</div>' +
         '<p class="hint">' + M.hint + '</p>' +
+        '<span class="label">Territórios no começo</span><div class="seg">' +
+        '<button data-act="montagem" data-v="1" aria-pressed="' + pick + '">A gente escolhe</button><button data-act="montagem" data-v="0" aria-pressed="' + !pick + '">Sorteio</button></div>' +
+        '<p class="hint">' + PICKHINT[pick ? 1 : 0] + '</p>' +
         '<button class="btn pri" data-act="start"' + (n < 2 ? ' disabled' : '') + '>' + (n < 2 ? 'Esperando mais alguém entrar' : 'Começar partida') + '</button>';
-    } else if (me >= 0) h += '<p class="hint"><b>Partida ' + M.n + '.</b> ' + M.hint + '</p><p class="hint">Esperando ' + esc(hostSeat ? hostSeat.name : 'o anfitrião') + ' começar a partida.</p>';
+    } else if (me >= 0) h += '<p class="hint"><b>Partida ' + M.n + '.</b> ' + M.hint + '</p><p class="hint"><b>Territórios:</b> ' + PICKHINT[pick ? 1 : 0] + '</p><p class="hint">Esperando ' + esc(hostSeat ? hostSeat.name : 'o anfitrião') + ' começar a partida.</p>';
     h += '<button class="btn sm" data-act="leave">Sair da sala</button></div></section>';
     keepInput(function () { view.innerHTML = h; });
   }
@@ -852,16 +860,17 @@
     var hv = ui.hover; ui.hover = undefined; if (hv !== undefined && hv !== null) hover(hv);
     updPlayers(); updMap(); updCtrl(); updHand(); updStatus(); updOver();
     // objetivo secreto aparece sozinho uma vez, no começo de cada partida
-    if (S.phase === 'play' && mySeat() >= 0 && store.get('dom_gid' + SFX) !== String(S.gid)) { store.set('dom_gid' + SFX, String(S.gid)); objSheet(); }
+    if (S.phase === 'play' && mySeat() >= 0 && S.obj && S.obj[mySeat()] && store.get('dom_gid' + SFX) !== String(S.gid)) { store.set('dom_gid' + SFX, String(S.gid)); objSheet(); }
+    if (picking(S) && mySeat() >= 0 && ui.pickGid !== S.gid) { ui.pickGid = S.gid; banner('MONTE O MAPA'); }
   }
 
   function updPlayers() {
     var h = '';
     E.active(S).forEach(function (k) {
-      var n = E.count(S, k), dead = n === 0;
+      var n = E.count(S, k), pk = picking(S), dead = n === 0 && !pk;
       h += '<div data-k="' + k + '" class="pl' + (S.turn === k && S.phase === 'play' ? ' on' : '') + (dead ? ' dead' : '') + (S.seats[k].pid === ME ? ' me' : '') + '"><span class="dot" style="background:' + COLORS[k] + '"></span><div class="who"><div><b>' +
         esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">você</span>' : '') + '</div><i title="territórios · tropas · cartas · reforço na próxima vez · pontos (valem se as rodadas acabarem)">' + (inVoice(k) ? '🎙️ ' : '') +
-        (dead ? '💀 fora' : (S.away && S.away[k] ? '💤 ' : '') + '🚩' + n + ' 👥' + E.armies(S, k) + ' 🃏' + S.hands[k].length + ' <u>+' + E.income(S, k) + '</u>' + (S.cap ? ' ⭐' + E.score(S, k) : '')) + '</i></div></div>';
+        (dead ? '💀 fora' : pk ? (S.away && S.away[k] ? '💤 ' : '') + '🚩' + n + ' escolhidos' : (S.away && S.away[k] ? '💤 ' : '') + '🚩' + n + ' 👥' + E.armies(S, k) + ' 🃏' + S.hands[k].length + ' <u>+' + E.income(S, k) + '</u>' + (S.cap ? ' ⭐' + E.score(S, k) : '')) + '</i></div></div>';
     });
     $('players').innerHTML = h;
   }
@@ -878,15 +887,18 @@
     });
     E.T.forEach(function (t) {
       var g = tEl[t.id], lb = lbEl[t.id], x = S.terr[t.id], i = t.id, can = false, tgt = false;
-      g.querySelector('.fillp').style.fill = byOwner ? COLORS[x.o] : tint(E.REGIONS[t.r].color, SHADE[i]);
+      var free = x.o < 0;   // na montagem do mapa, território ainda sem dono
+      g.querySelector('.fillp').style.fill = byOwner ? (free ? '#fff9ee' : COLORS[x.o]) : tint(E.REGIONS[t.r].color, SHADE[i]);
       // por continente: quem manda aparece só na ficha, que tem a cor do dono. Por dono: o país todo é do dono e a faixa lembra o continente.
       var band = g.querySelector('.band');
       band.style.display = byOwner ? '' : 'none';
       band.style.stroke = E.REGIONS[t.r].color;
-      lb.querySelector('.badge').style.fill = COLORS[x.o]; lb.dataset.o = g.dataset.o = x.o;
-      lb.querySelector('.num').textContent = x.a;
+      lb.querySelector('.badge').style.fill = free ? '' : COLORS[x.o]; lb.dataset.o = g.dataset.o = x.o;
+      lb.querySelector('.num').textContent = free ? '' : x.a;
+      lb.classList.toggle('free', free); g.classList.toggle('free', free);
       if (mine && !busy) {
-        if (S.step === 'reinforce') can = x.o === me;
+        if (S.step === 'pick') can = free;
+        else if (S.step === 'reinforce') can = x.o === me;
         else if (S.step === 'attack' && !S.pending) {
           if (ui.from === null) can = x.o === me && x.a >= 2 && E.ADJ[i].some(function (j) { return E.canAttack(S, i, j); });
           else tgt = E.canAttack(S, ui.from, i);
@@ -899,7 +911,7 @@
       g.classList.toggle('can', can); g.classList.toggle('tgt', tgt && !sel2);
       g.classList.toggle('sel', sel); g.classList.toggle('sel2', sel2);
       var dim = (choosing || (mine && S.step === 'reinforce')) && !can && !tgt && !sel && !sel2;
-      lb.classList.toggle('new', mine && S.step === 'reinforce' && !!(S.placed && S.placed[i]));
+      lb.classList.toggle('new', (mine && S.step === 'reinforce' && !!(S.placed && S.placed[i])) || (S.step === 'pick' && S.last === i));
       g.classList.toggle('dim', dim); lb.classList.toggle('dim', dim); lb.classList.toggle('can', can); lb.classList.toggle('tgt', tgt && !sel2);
       if (shownO[i] !== undefined && shownO[i] !== x.o) { g.classList.remove('flip'); g.getBoundingClientRect(); g.classList.add('flip'); }
       if (shownA[i] !== undefined && shownA[i] !== x.a) { lb.classList.remove('bump'); lb.getBoundingClientRect(); lb.classList.add('bump'); }
@@ -931,6 +943,7 @@
     var el = $('ctrl'), ph = $('phase'), h, fwd = '', mine = S.phase === 'play' && myTurn(), any = S.placed && Object.keys(S.placed).some(function (i) { return S.placed[i] > 0; });
     if (S.phase === 'over') h = '<button class="btn sm pri grow" data-act="results">Ver resultado</button>';
     else if (!mine) h = '<span class="hint">Passe o mouse num território pra ver o nome, o dono, as tropas e os vizinhos.</span>';
+    else if (S.step === 'pick') h = '<span class="hint">Clique num território livre no mapa. Vale qualquer um, e o clique já fecha a escolha.</span>';
     else if (S.step === 'reinforce') {
       if (S.pool > 0) h = '<div class="pool"><b>' + S.pool + '</b><span>' + (S.pool === 1 ? 'tropa' : 'tropas') + '<br>pra colocar</span></div><div class="seg per" title="Quantas tropas entram a cada clique no mapa">' +
         [[1, '+1'], [5, '+5'], [0, 'Tudo']].map(function (o) { return '<button data-act="per" data-v="' + o[0] + '" aria-pressed="' + (ui.per === o[0]) + '">' + o[1] + '</button>'; }).join('') + '</div>' +
@@ -949,7 +962,8 @@
     el.innerHTML = h;
     // faixa das fases: todo mundo vê em que parte da vez o jogador está; o botão de avançar mora aqui, longe do "Atacar"
     var steps = [['reinforce', 'Reforço'], ['attack', 'Ataque'], ['move', 'Mover']], p = '';
-    if (S.phase === 'play') steps.forEach(function (x, n) { p += '<span class="' + (S.step === x[0] ? 'on' : '') + (E.firstRound(S) && n ? ' off' : '') + '">' + x[1] + '</span>'; });
+    if (picking(S)) p = '<span class="on">Montagem do mapa</span>' + E.pickOrder(S).map(function (k) { return '<i class="pk' + (S.turn === k ? ' on' : '') + '" style="background:' + COLORS[k] + '" title="' + esc(seatName(k)) + '"></i>'; }).join('');
+    else if (S.phase === 'play') steps.forEach(function (x, n) { p += '<span class="' + (S.step === x[0] ? 'on' : '') + (E.firstRound(S) && n ? ' off' : '') + '">' + x[1] + '</span>'; });
     ph.innerHTML = '<div class="steps" style="--tc:' + COLORS[S.turn] + '">' + p + '</div>' + fwd;
   }
 
@@ -999,12 +1013,18 @@
   function terrInfo(i) {
     var t = E.T[i], x = S.terr[i], R = E.REGIONS[t.r];
     var cb = E.cfg(S).capBonus || 0;
+    if (x.o < 0) return t.n + ' · ' + R.n + ' (+' + R.bonus + ') · livre' + (t.cap && cb ? ' · capital ' + t.cap + ': +' + cb + ' por turno' : '');
     return t.n + ' · ' + R.n + ' (+' + R.bonus + ') · ' + seatName(x.o) + ', ' + x.a + (x.a === 1 ? ' tropa' : ' tropas') + (t.cap && cb ? ' · capital ' + t.cap + ': +' + cb + ' por turno' : '');
   }
   function updStatus() {
     var me = mySeat(), el = $('status'), t, sub = S.log[0] || '', btn = '';
     if (S.phase === 'over') t = seatName(S.winner) + ' venceu!';
-    else if (S.turn === me) {
+    else if (S.step === 'pick') {
+      var fr = E.freeCount(S);
+      t = S.turn === me ? 'Sua vez: escolha um território livre.' : 'Vez de ' + seatName(S.turn) + ': escolhendo território.';
+      sub = (fr === 1 ? 'Falta 1 território livre.' : 'Faltam ' + fr + ' territórios livres.') + ' O objetivo secreto sai quando o mapa fechar.';
+      if (me < 0) btn = '<button class="btn sm" data-act="room">Sou jogador</button>';
+    } else if (S.turn === me) {
       if (S.step === 'reinforce') { t = S.pool ? 'Reforço: clique nos seus territórios.' : 'Tudo colocado. Confirma?'; if (!S.pool) sub = 'Dá pra desfazer antes de confirmar.' + (E.canTrade(S, me) ? ' Você ainda pode trocar cartas.' : ''); if (E.firstRound(S)) sub = 'Primeira rodada: todo mundo só reforça, ninguém ataca.'; }
       else if (S.step === 'attack') {
         var ol = openLeft(S);
@@ -1021,7 +1041,7 @@
       }
     } else {
       t = 'Vez de ' + seatName(S.turn) + ': ' + (S.step === 'reinforce' ? 'reforçando' + (S.pool ? ' (' + S.pool + ' pra colocar)' : '') : S.step === 'attack' ? 'atacando' : 'remanejando') + '.';
-      if (me >= 0 && E.count(S, me) === 0) sub = 'Você caiu. Agora é torcer e zoar.';
+      if (me >= 0 && E.count(S, me) === 0 && !picking(S)) sub = 'Você caiu. Agora é torcer e zoar.';
       if (me < 0) btn = '<button class="btn sm" data-act="room">Sou jogador</button>';
     }
     if (ui.info !== null && S.phase === 'play') sub = terrInfo(ui.info);
@@ -1033,6 +1053,7 @@
       rp.className = 'roundpill' + (last ? ' last' : '');
       rp.title = S.cap ? 'Se ninguém cumprir o objetivo até o fim da rodada ' + S.cap + ', vence quem tiver mais pontos' : 'Partida sem teto de rodadas';
       rp.textContent = last ? 'Última rodada' : 'Rodada ' + (S.round || 1) + (S.cap ? ' de ' + S.cap : '');
+      if (picking(S)) { rp.className = 'roundpill'; rp.title = 'Montagem do mapa: territórios já escolhidos'; rp.textContent = 'Montagem ' + (E.NT - E.freeCount(S)) + '/' + E.NT; }
     }
     el.innerHTML = '<div class="txt"><strong></strong><span></span></div>' + btn;
     el.querySelector('strong').textContent = t; el.querySelector('span').textContent = sub;
@@ -1073,7 +1094,12 @@
   }
 
   function objSheet() {
-    var me = mySeat(); if (me < 0 || !S || !S.obj || !S.obj[me]) return;
+    var me = mySeat(); if (me < 0 || !S) return;
+    if (picking(S) && (!S.obj || !S.obj[me])) {
+      return openSheet('obj', '<div class="big">🎯</div><h2>Objetivo ainda fechado</h2><p>O objetivo secreto de cada um sai quando o mapa fechar.</p>' +
+        '<p class="hint">Na montagem todo mundo escolhe sem saber o que vai precisar. Vale pensar em continente inteiro, que dá tropa todo turno, e em não deixar ninguém fechar um sozinho.</p><button class="btn pri" data-act="close">Entendi</button>');
+    }
+    if (!S.obj || !S.obj[me]) return;
     if (S.phase === 'play' && E.count(S, me) === 0) {
       return openSheet('obj', '<div class="big">💀</div><h2>Você caiu</h2><p>Seu objetivo era: ' + esc(E.objText(S, S.obj[me], me)) + '</p>' +
         '<p class="hint">Agora é torcer, zoar no chat e esperar a revanche.</p><button class="btn pri" data-act="close">Entendi</button>');
@@ -1101,6 +1127,12 @@
     var me = mySeat(), x = S.terr[i];
     if (!myTurn()) return showInfo(i);
     ui.info = null;
+    if (S.step === 'pick') {
+      if (x.o >= 0) { toast(x.o === me ? 'Esse já é seu. Escolha um livre.' : 'Esse já tem dono. Escolha um livre.'); return showInfo(i); }
+      if (Date.now() - (ui.pickAt || 0) < 500) return;   // dois cliques seguidos não viram duas escolhas
+      ui.pickAt = Date.now();
+      return act(function (s) { return E.claim(s, i, Math.random); });
+    }
     if (S.step === 'reinforce') {
       if (x.o !== me) { toast('Reforço só entra em território seu.'); return showInfo(i); }
       var n = ui.per === 0 ? S.pool : Math.min(ui.per, S.pool);
@@ -1147,7 +1179,7 @@
       var A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
       for (var t = 0; t < 6; t++) {
         var code = ''; for (var i = 0; i < 4; i++) code += A[Math.floor(Math.random() * A.length)];
-        var st = E.newRoom(ME, name);
+        var st = E.newRoom(ME, name); st.opts.pick = true;   // montagem do mapa pelos jogadores é o padrão; o anfitrião pode trocar pra sorteio
         if (await Net.create(code, st)) { CODE = code; S = st; V = 0; FXV = 0; setUrl(code); busy = false; return onChange(); }
       }
       toast('Não consegui criar a sala. Tenta de novo.');
@@ -1248,6 +1280,7 @@
       '<span class="cap">Cada troca vale mais que a anterior: 4, 6, 8, 10, 12, 15 e daí de 5 em 5.</span></div>' +
 
       (Object.keys(E.MODES).some(function (m) { return E.MODES[m].capBonus > 0; }) ? '<p><b>Capitais.</b> Cada continente tem uma capital, marcada com estrela no mapa: ' + E.T.filter(function (t) { return t.cap; }).map(function (t) { return t.cap + ' (' + t.n + ')'; }).join(', ') + '. Quem controla o território da capital ganha 1 tropa a mais por turno.</p>' : '') +
+      '<p><b>Começo.</b> O anfitrião escolhe como o mapa é montado. <b>A gente escolhe:</b> o mapa começa vazio e cada um pega um território livre por vez, até fechar. Quem vai jogar por último escolhe primeiro, e o objetivo secreto só sai com o mapa fechado. <b>Sorteio:</b> o jogo divide os territórios e o objetivo sai na hora.</p>' +
       '<p><b>Primeira rodada.</b> Todo mundo só reforça. Ninguém ataca ainda.</p>' +
       '<p><b>Tipo de partida.</b> ' + Object.keys(E.MODES).map(function (m) { return '<b>' + E.MODES[m].n + ':</b> ' + E.MODES[m].hint; }).join(' ') + '</p>' + fastRules() + '</div>' +
       '<span class="label">Os continentes e o bônus</span><div class="clist">';
@@ -1296,6 +1329,7 @@
       }, 5);
     }
     else if (a === 'modo') commit(function (s) { if (s.host !== ME || s.phase !== 'lobby' || !E.MODES[b.dataset.v]) return false; s.opts = s.opts || {}; s.opts.mode = b.dataset.v; }, 3);
+    else if (a === 'montagem') commit(function (s) { if (s.host !== ME || s.phase !== 'lobby') return false; s.opts = s.opts || {}; s.opts.pick = b.dataset.v === '1'; }, 3);
     else if (a === 'start') commit(function (s) { if (s.host !== ME || s.phase !== 'lobby' || E.active(s).length < 2) return false; E.newGame(s, Math.random); }, 2);
     else if (a === 'rematch') { closeSheet(); commit(function (s) { if (s.host !== ME || s.phase !== 'over') return false; s.phase = 'lobby'; }); }
     else if (a === 'fx') sendFx(b.dataset.e);

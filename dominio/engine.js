@@ -47,6 +47,7 @@
   /* Os dois modos de jogo. Tudo que muda a duração da partida mora aqui.
      cap: teto de rodadas (0 = sem teto) · atk/def: máximo de dados · div/min: reforço = territórios / div, no mínimo min
      start: tropas por território no começo · adv: máximo de tropas que entram num território conquistado (0 = quantos dados o ataque jogou)
+     pickObj: na montagem por escolha, 'depois' = o objetivo só sai com o mapa fechado (sem o campo, sai antes) ·
      trade/tradeStep: quanto vale cada troca de cartas · terrCards: cartas com território (+2 tropas se o território for seu) · capBonus: tropas a mais por capital controlada · goal: metas por número de jogadores
      pool: baralho de objetivos (min = mínimo de jogadores pra carta entrar; max = máximo; n = meta própria da carta, e sem n vale a de goal)
      winFrom: ninguém vence por objetivo antes desta rodada. Quem cumprir antes segue jogando e vence na própria vez, dessa rodada em diante, se ainda estiver cumprido.
@@ -62,7 +63,7 @@
       trade: [4, 6, 8, 10, 12, 15], tradeStep: 5,
       // goal fica de reserva: toda carta do baralho abaixo traz a própria meta (n). Só valeria pra uma carta nova sem n
       goal: { count: { 2: 30, 3: 22, 4: 18 }, strong: { 2: 15, 3: 11, 4: 9 }, spread: { 2: 22, 3: 17, 4: 14 }, regn: { 2: 24, 3: 18, 4: 15 } },
-      capBonus: 1, terrCards: true,
+      capBonus: 1, terrCards: true, pickObj: 'depois',
       winFrom: 4,   // ninguém vence por objetivo antes desta rodada
       open: { 2: [3], 3: [3, 5], 4: [2, 3, 4] },   // rodada 2: quem joga antes conquista menos (primeiro, segundo, terceiro; o último não tem teto)
       pool: [
@@ -88,7 +89,7 @@
       cap: 0, atk: 3, def: 3, div: 2, min: 3, start: 1, adv: 0,
       trade: [4, 6, 8, 10, 12, 15], tradeStep: 5,
       goal: { count: { 2: 32, 3: 26, 4: 22 }, strong: { 2: 18, 3: 14, 4: 12 }, spread: { 2: 26, 3: 21, 4: 18 }, regn: { 2: 27, 3: 21, 4: 18 } },
-      capBonus: 1, terrCards: true,
+      capBonus: 1, terrCards: true, pickObj: 'depois',
       pool: [
         { t: 'count' }, { t: 'strong', a: 3 }, { t: 'spread', per: 2 }, { t: 'regn', r: ['O'] },
         { t: 'reg', r: ['S', 'F'], min: 3 }, { t: 'reg', r: ['N', 'O'], min: 3 }, { t: 'reg', r: ['E', 'O'], min: 3 }, { t: 'reg', r: ['S', 'E'], min: 3 },
@@ -262,13 +263,19 @@
     return { game: 'dominio', phase: 'lobby', host: pid, seats: [{ pid: pid, name: name }, null, null, null], opts: { mode: 'rapida' }, wins: [0, 0, 0, 0] };
   }
 
+  /* Começo da partida. Dois jeitos de montar o mapa, escolhidos na sala (s.opts.pick):
+     - sorteio: os territórios saem divididos, com uma tropa em cada, e a partida já começa no reforço;
+     - escolha: o mapa começa vazio e cada jogador pega um território livre por vez, até fechar. Só então a rodada 1 começa.
+     Nos dois, quem joga por último sai na frente na montagem (recebe ou escolhe primeiro): compensa atacar depois. */
   function newGame(s, rng) {
-    var c = cfg(s), act = active(s), np = act.length, tries = 0;
+    var c = cfg(s), act = active(s), np = act.length, tries = 0, pick = !!(s.opts && s.opts.pick);
     s.np = np; s.gid = Math.floor(rng() * 1e9);
     if (!s.wins) s.wins = [0, 0, 0, 0];
     var first = act[Math.floor(rng() * np)];
     var order = []; for (var i = 0; i < 4; i++) { var x = (first + i) % 4; if (act.indexOf(x) >= 0) order.push(x); }
-    do {
+    s.out = []; s.obj = [null, null, null, null];
+    if (pick) s.terr = T.map(function () { return { o: -1, a: 0 }; });
+    else do {
       // quem joga por último recebe território primeiro: compensa a vantagem de sair na frente
       var ids = shuffle(T.map(function (t) { return t.id; }), rng), rev = order.slice().reverse();
       s.terr = T.map(function () { return { o: -1, a: c.start }; });
@@ -281,9 +288,36 @@
     s.round = 1; s.first = first; s.cap = capOf(c, np); s.scores = null; s.away = [0, 0, 0, 0];
     s.deck = c.terrCards ? buildDeck(rng) : null; s.discard = [];
     s.rank = []; s.winner = null; s.why = null; s.phase = 'play';
+    s.pool = 0; s.taken = 0; s.conquered = false; s.pending = null; s.mv = {}; s.placed = {}; s.last = -1; s.picks = 0;
+    if (pick) {
+      if (c.pickObj !== 'depois') dealObjectives(s, rng);   // objetivo na mão antes de escolher: dá pra montar o mapa pensando nele
+      s.step = 'pick'; s.turn = pickOrder(s)[0];
+      say(s, 'Montagem do mapa: cada um escolhe um território livre por vez. ' + nm(s, s.turn) + ' escolhe primeiro.');
+      return;
+    }
     s.turn = first;
     say(s, 'Valendo! Na primeira rodada todo mundo só reforça. ' + nm(s, first) + ' começa.');
     startTurn(s);
+  }
+  /* ---------- montagem do mapa pelos jogadores ---------- */
+  function pickOrder(s) {   // ordem de escolha: a ordem de jogo de trás pra frente
+    var o = []; for (var i = 0; i < 4; i++) { var x = (s.first + i) % 4; if (s.seats[x]) o.push(x); }
+    return o.reverse();
+  }
+  function freeCount(s) { var n = 0; for (var i = 0; i < NT; i++) if (s.terr[i].o < 0) n++; return n; }
+  function canClaim(s, t) { return s.phase === 'play' && s.step === 'pick' && !!s.terr[t] && s.terr[t].o < 0; }
+  function claim(s, t, rng) {
+    if (!canClaim(s, t)) return false;
+    var k = s.turn;
+    s.terr[t].o = k; s.terr[t].a = cfg(s).start; s.last = t; s.picks = (s.picks || 0) + 1;   // s.last: o último escolhido, pra tela destacar; s.picks: quantas escolhas já houve
+    if (freeCount(s) > 0) { var ord = pickOrder(s); s.turn = ord[(ord.indexOf(k) + 1) % ord.length]; return true; }
+    // mapa fechado: sai o objetivo (se ainda não saiu, sem deixar ninguém começar com ele pronto) e começa a rodada 1
+    var act = active(s), tries = 0;
+    if (!s.obj[act[0]]) { do { dealObjectives(s, rng); } while (tries++ < 30 && act.some(function (x) { return objDone(s, x); })); }
+    s.last = -1; s.turn = s.first;
+    say(s, 'Mapa fechado. Valendo! Na primeira rodada todo mundo só reforça. ' + nm(s, s.first) + ' começa.');
+    startTurn(s);
+    return true;
   }
 
   function startTurn(s) {
@@ -511,6 +545,13 @@
     s.pending = null;
     if (!s.away) s.away = [0, 0, 0, 0];
     s.away[k] = 1;   // marcado como ausente: na próxima vez dele a mesa espera bem menos
+    if (s.step === 'pick') {   // na montagem o jogo escolhe no lugar: de preferência um vizinho do que o jogador já tem
+      var free = [], near = [];
+      s.terr.forEach(function (x, i) { if (x.o < 0) { free.push(i); if (ADJ[i].some(function (j) { return s.terr[j].o === k; })) near.push(i); } });
+      var from = near.length ? near : free, t = from[Math.floor(rng() * from.length)];
+      say(s, nm(s, k) + ' demorou e o jogo escolheu ' + T[t].n + ' no lugar.');
+      return claim(s, t, rng);
+    }
     say(s, nm(s, k) + ' dormiu no ponto. O jogo passou a vez.');
     if (s.step === 'reinforce' && s.pool > 0) {
       var mine = []; s.terr.forEach(function (x, i) { if (x.o === k) mine.push(i); });
@@ -527,7 +568,7 @@
     T: T, NT: NT, ADJ: ADJ, REGIONS: REGIONS, BRIDGES: BRIDGES, WORLD: WORLD, CARDS: CARDS, HAND_MAX: HAND_MAX, MODES: MODES,
     cfg: cfg, active: active, alive: alive, count: count, armies: armies, income: income, capitals: capitals, score: score, ownsRegion: ownsRegion, firstRound: firstRound, openLeft: openLeft,
     objText: objText, objProgress: objProgress, objDone: objDone, objLeft: objLeft,
-    newRoom: newRoom, newGame: newGame,
+    newRoom: newRoom, newGame: newGame, pickOrder: pickOrder, freeCount: freeCount, canClaim: canClaim, claim: claim,
     cardSym: cardSym, cardTerr: cardTerr, TERR_BONUS: TERR_BONUS, bestSet: bestSet, tradeValue: tradeValue, canTrade: canTrade, trade: trade,
     place: place, unplace: unplace, confirm: confirm, canAttack: canAttack, attack: attack, advance: advance, toMove: toMove, pass: pass,
     movable: movable, canFortify: canFortify, fortify: fortify, timeout: timeout
