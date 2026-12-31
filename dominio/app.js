@@ -965,7 +965,8 @@
         (any ? '<button class="btn sm" data-act="undo" title="Tira de volta tudo o que você colocou nesta vez (ou clique com o botão direito num território)">↩</button>' : '');
       else h = '<button class="btn sm" data-act="undo">↩ Desfazer</button><button class="btn sm pri grow" data-act="confirm">' + (E.firstRound(S) ? 'Confirmar e passar a vez' : 'Confirmar reforço') + '</button>';
     } else if (S.step === 'attack') {
-      if (S.pending) h = stepper('adv', ui.amount ? 'Levar mais ' + ui.amount + ' pra ' + esc(E.T[S.pending.to].n) : 'Ficar só com 1 lá');
+      if (S.pending) h = '<button class="btn sm grow" data-act="adv0" title="Uma tropa já entrou no território. As outras ficam onde estão">Ficar com 1 lá</button>' +
+        (S.pending.max > 0 ? stepper('adv', 'Levar +' + Math.max(1, ui.amount)) : '');
       else if (ui.from !== null && ui.to !== null) h = '<button class="btn sm pri grow" data-act="atk">Atacar</button><button class="btn sm dark grow" data-act="atkall" title="Repete o ataque até conquistar ou sobrar 1 tropa">Até o fim</button><button class="btn sm" data-act="unsel" aria-label="Desmarcar">✕</button>';
       else h = '<span class="hint">' + (openLeft(S) === 0 ? 'Na largada quem joga antes conquista menos. Seu limite desta rodada acabou: clique em Encerrar ataques.' : ui.from === null ? 'Escolha no mapa de onde sai o ataque.' : 'Agora o alvo: um vizinho inimigo destacado.') + '</span>';
       if (!S.pending) fwd = '<button class="btn sm" data-act="tomove">Encerrar ataques ›</button>';
@@ -1044,7 +1045,7 @@
       else if (S.step === 'attack') {
         var ol = openLeft(S);
         if (ol !== Infinity) sub = ol > 0 ? 'Largada: nesta rodada você ainda pode conquistar ' + ol + (ol === 1 ? ' território.' : ' territórios.') : 'Largada: você já conquistou o que podia nesta rodada. Encerre os ataques.';
-        if (S.pending) t = 'Você tomou ' + E.T[S.pending.to].n + '!';
+        if (S.pending) { t = 'Você tomou ' + E.T[S.pending.to].n + '!'; sub = S.pending.max > 0 ? 'Uma tropa já entrou lá. Levar mais é opcional: pode ir até ' + S.pending.max + '.' : 'Uma tropa já entrou lá.'; }
         else if (ol === 0) t = 'Limite da largada atingido.';
         else if (ui.from === null) t = 'Ataque: clique num território seu.';
         else if (ui.to === null) t = 'Agora clique no vizinho inimigo.';
@@ -1175,10 +1176,10 @@
   }
   function doAttack(all) {
     var f = ui.from, t = ui.to; if (f === null || t === null) return;
-    act(function (s) { return E.attack(s, f, t, Math.random, all); });
+    act(function (s) { return E.attack(s, f, t, Math.random, all); });   // sem tropa sobrando pra levar, o engine nem pergunta: a conquista já fecha
   }
   function stepAmount(d) {
-    var max = S.pending ? S.pending.max : (ui.from !== null ? E.movable(S, ui.from) : 1), min = S.pending ? 0 : 1;
+    var max = S.pending ? S.pending.max : (ui.from !== null ? E.movable(S, ui.from) : 1), min = 1;
     ui.amount = Math.max(min, Math.min(max, ui.amount + d)); updCtrl();
   }
 
@@ -1328,7 +1329,7 @@
     if (e.target.id === 'sheet') { if (ui.sheet !== 'over' && Date.now() - (ui.sheetAt || 0) > 600) closeSheet(); return; }   // a folha que acabou de abrir não fecha com o segundo clique de um clique duplo
     var b = e.target.closest && e.target.closest('[data-act]'); if (!b) return;
     var a = b.dataset.act;
-    if ((a === 'tomove' || a === 'pass' || a === 'adv') && Date.now() - (ui.guardAt || 0) < (a === 'adv' ? 250 : 700)) return;   // clique em sequência não atravessa pra outro botão
+    if ((a === 'tomove' || a === 'pass' || a === 'adv' || a === 'adv0') && Date.now() - (ui.guardAt || 0) < (a === 'adv' || a === 'adv0' ? 250 : 700)) return;   // clique em sequência não atravessa pra outro botão
     if (a === 'mute') { muted = !muted; store.set('ludo_mudo', muted ? '1' : '0'); b.textContent = muted ? '🔇' : '🔊'; if (!muted) { audio(); setTimeout(SND.card, 60); } }
     else if (a === 'rules') rulesSheet();
     else if (a === 'room') roomSheet();
@@ -1370,8 +1371,8 @@
     else if (a === 'minus') stepAmount(-1);
     else if (a === 'tomove') act(function (s) { return E.toMove(s); });
     else if (a === 'pass') act(function (s) { return E.pass(s, Math.random); });
-    else if (a === 'adv') {
-      var n = ui.amount, won = S.pending ? S.pending.to : null, src = S.pending ? S.pending.from : null;
+    else if (a === 'adv' || a === 'adv0') {
+      var n = a === 'adv0' ? 0 : Math.max(1, ui.amount), won = S.pending ? S.pending.to : null, src = S.pending ? S.pending.from : null;
       var ready = function (t) { return t !== null && S.terr[t].o === mySeat() && S.terr[t].a >= 2 && E.ADJ[t].some(function (j) { return E.canAttack(S, t, j); }); };
       act(function (s) { return E.advance(s, n); }).then(function (ok) {   // já deixa marcado de onde seguir atacando: o território novo, ou o de origem
         if (!ok || !myTurn() || S.step !== 'attack' || S.pending) return;
