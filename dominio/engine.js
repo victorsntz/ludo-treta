@@ -9,12 +9,12 @@
   /* O mapa vem de world.js: territórios feitos de países reais, quem faz fronteira com quem e as rotas pelo mar. */
   var WORLD = (typeof module !== 'undefined' && module.exports) ? require('./world.js') : root.DominioWorld;
   var REGIONS = {
-    N: { n: 'América do Norte', s: 'A. Norte', bonus: 5, color: '#5ed3d6' },
-    S: { n: 'América do Sul',   s: 'A. Sul',   bonus: 3, color: '#cdec70' },
-    E: { n: 'Europa',           s: 'Europa',   bonus: 5, color: '#ff7aae' },
-    F: { n: 'África',           s: 'África',   bonus: 4, color: '#ffdda6' },
-    A: { n: 'Ásia',             s: 'Ásia',     bonus: 7, color: '#c4b3ff' },
-    O: { n: 'Oceania',          s: 'Oceania',  bonus: 2, color: '#fff9ee' }
+    N: { n: 'América do Norte', s: 'A. Norte', bonus: 5, color: '#35c9c9' },
+    S: { n: 'América do Sul',   s: 'A. Sul',   bonus: 3, color: '#a3dd45' },
+    E: { n: 'Europa',           s: 'Europa',   bonus: 5, color: '#ff6aa9' },
+    F: { n: 'África',           s: 'África',   bonus: 4, color: '#f0a25e' },
+    A: { n: 'Ásia',             s: 'Ásia',     bonus: 7, color: '#a583ff' },
+    O: { n: 'Oceania',          s: 'Oceania',  bonus: 2, color: '#9fb4d9' }
   };
   /* Uma capital por continente. Quem controla o território da capital ganha tropas a mais todo turno (capBonus do modo). */
   var CAPITALS = { 'Costa Leste': 'Washington', 'Brasil': 'Brasília', 'Europa Ocidental': 'Paris', 'Egito e Sudão': 'Cairo', 'China': 'Pequim', 'Austrália Oriental': 'Camberra' };
@@ -48,7 +48,7 @@
      cap: teto de rodadas (0 = sem teto) · atk/def: máximo de dados · div/min: reforço = territórios / div, no mínimo min
      start: tropas por território no começo · adv: máximo de tropas que entram num território conquistado (0 = quantos dados o ataque jogou)
      pickObj: na montagem por escolha, 'depois' = o objetivo só sai com o mapa fechado (sem o campo, sai antes) ·
-     trade/tradeStep: quanto vale cada troca de cartas · terrCards: cartas com território (+2 tropas se o território for seu) · capBonus: tropas a mais por capital controlada · goal: metas por número de jogadores
+     trade/tradeStep: quanto vale cada troca de cartas (uma tabela, ou uma por tamanho de mesa) · startCards: cartas que cada um já tem no começo · terrCards: cartas com território (+2 tropas se o território for seu) · capBonus: tropas a mais por capital controlada · goal: metas por número de jogadores
      pool: baralho de objetivos (min = mínimo de jogadores pra carta entrar; max = máximo; n = meta própria da carta, e sem n vale a de goal)
      winFrom: ninguém vence por objetivo antes desta rodada. Quem cumprir antes segue jogando e vence na própria vez, dessa rodada em diante, se ainda estiver cumprido.
               Existe porque uma largada de sorte fechava a partida na rodada 2 ou 3, antes de a mesa poder reagir
@@ -58,37 +58,42 @@
            leave territórios ou menos. Com down, se outro jogador derrubar o alvo antes, o alvo passa a ser o próximo da cadeia que estava de pé antes do golpe */
   var MODES = {
     rapida: {
-      n: 'Rápida', hint: 'Teto de 11 rodadas com 4 jogadores, 14 com 3 e 20 com 2. Costuma durar perto de 1 hora, no máximo 2.',
-      cap: { 2: 20, 3: 14, 4: 11 }, atk: 3, def: 3, div: 2, min: 3, start: 1, adv: 0,
-      trade: [4, 6, 8, 10, 12, 15], tradeStep: 5,
+      n: 'Rápida', hint: 'Tem teto de rodadas, que muda com a mesa: 20 com 2 jogadores, 14 com 3, 11 com 4, 9 com 5 e 8 com 6. Costuma durar perto de 1 hora, no máximo 2.',
+      cap: { 2: 20, 3: 14, 4: 11, 5: 9, 6: 8 }, atk: 3, def: 3, div: 2, min: 3, start: 1, adv: 0,
+      // com pouca gente na mesa cada um recebe muita tropa por turno: a troca começa mais alta pra carta fazer diferença
+      trade: { 2: [8, 10, 12, 15, 20, 25], 3: [6, 8, 10, 12, 15, 20], 4: [6, 8, 10, 12, 15, 20], 5: [5, 7, 9, 11, 13, 16], 6: [5, 7, 9, 11, 13, 16] }, tradeStep: 5,
+      startCards: 1,   // cada um começa com uma carta: a primeira troca chega uma rodada antes
       // goal fica de reserva: toda carta do baralho abaixo traz a própria meta (n). Só valeria pra uma carta nova sem n
-      goal: { count: { 2: 30, 3: 22, 4: 18 }, strong: { 2: 15, 3: 11, 4: 9 }, spread: { 2: 22, 3: 17, 4: 14 }, regn: { 2: 24, 3: 18, 4: 15 } },
+      goal: { count: { 2: 30, 3: 22, 4: 18, 5: 15, 6: 13 }, strong: { 2: 15, 3: 11, 4: 9, 5: 8, 6: 7 }, spread: { 2: 22, 3: 17, 4: 14, 5: 12, 6: 10 }, regn: { 2: 24, 3: 18, 4: 15, 5: 13, 6: 12 } },
       capBonus: 1, terrCards: true, pickObj: 'depois',
       winFrom: 4,   // ninguém vence por objetivo antes desta rodada
-      open: { 2: [3], 3: [3, 5], 4: [2, 3, 4] },   // rodada 2: quem joga antes conquista menos (primeiro, segundo, terceiro; o último não tem teto)
+      // rodada 2: quem joga antes conquista menos (primeiro, segundo, terceiro...; quem não está na lista não tem teto)
+      open: { 2: [3], 3: [3, 5], 4: [2, 3, 4], 5: [1, 2, 3, 4], 6: [1, 2, 1, 3, 4] },
+      // metas das mesas de 5 e 6 afinadas em simulação: a carta da Ásia e a de presença nos 6 continentes ficam de fora, porque com
+      // tão pouco território por pessoa quase ninguém cumpria
       pool: [
-        { t: 'count', n: { 2: 31, 3: 24, 4: 19 } },
-        { t: 'strong', a: 3, min: 3, n: { 3: 15, 4: 13 } },
-        { t: 'spread', per: 1, n: { 2: 30, 3: 21, 4: 14 } },
-        { t: 'regn', r: ['S'], n: { 2: 30, 3: 26, 4: 20 } },
-        { t: 'regn', r: ['F'], n: { 2: 27, 3: 22, 4: 18 } },
-        { t: 'regn', r: ['O'], n: { 2: 27, 3: 23, 4: 20 } },
-        { t: 'regn', r: ['N'], n: { 2: 28, 3: 21, 4: 17 } },
-        { t: 'regn', r: ['E'], n: { 2: 28, 3: 21, 4: 17 } },
-        { t: 'regn', r: ['A'], n: { 2: 27, 3: 19, 4: 14 } },
+        { t: 'count', n: { 2: 31, 3: 24, 4: 19, 5: 15, 6: 14 } },
+        { t: 'strong', a: 3, min: 3, n: { 3: 15, 4: 13, 5: 11, 6: 10 } },
+        { t: 'spread', per: 1, max: 4, n: { 2: 30, 3: 21, 4: 14 } },
+        { t: 'regn', r: ['S'], n: { 2: 30, 3: 26, 4: 20, 5: 16, 6: 14 } },
+        { t: 'regn', r: ['F'], n: { 2: 27, 3: 22, 4: 18, 5: 15, 6: 14 } },
+        { t: 'regn', r: ['O'], n: { 2: 27, 3: 23, 4: 20, 5: 16, 6: 14 } },
+        { t: 'regn', r: ['N'], n: { 2: 28, 3: 21, 4: 17, 5: 14, 6: 13 } },
+        { t: 'regn', r: ['E'], n: { 2: 28, 3: 21, 4: 17, 5: 14, 6: 12 } },
+        { t: 'regn', r: ['A'], max: 4, n: { 2: 27, 3: 19, 4: 14 } },
         { t: 'reg', r: ['S', 'O'], min: 4 },
         { t: 'reg', r: ['E', 'F'], min: 3, max: 3 },
         { t: 'reg', r: ['N', 'O'], min: 3, max: 3 },
-        { t: 'reg', r: ['S', 'F'], min: 4 },
-        { t: 'kill', min: 3, leave: { 3: 4, 4: 3 }, down: true },
-        { t: 'kill', min: 3, leave: { 3: 4, 4: 3 }, down: true }
+        { t: 'reg', r: ['S', 'F'], min: 4, max: 4 },
+        { t: 'kill', min: 3, leave: { 3: 4, 4: 3, 5: 3, 6: 2 }, down: true },
+        { t: 'kill', min: 3, leave: { 3: 4, 4: 3, 5: 3, 6: 2 }, down: true }
       ]
     },
     classica: {
       n: 'Clássica', hint: 'Sem teto de rodadas, objetivos grandes. Pode passar de 3 horas.',
       cap: 0, atk: 3, def: 3, div: 2, min: 3, start: 1, adv: 0,
       trade: [4, 6, 8, 10, 12, 15], tradeStep: 5,
-      goal: { count: { 2: 32, 3: 26, 4: 22 }, strong: { 2: 18, 3: 14, 4: 12 }, spread: { 2: 26, 3: 21, 4: 18 }, regn: { 2: 27, 3: 21, 4: 18 } },
+      goal: { count: { 2: 32, 3: 26, 4: 22, 5: 19, 6: 17 }, strong: { 2: 18, 3: 14, 4: 12, 5: 10, 6: 9 }, spread: { 2: 26, 3: 21, 4: 18, 5: 16, 6: 14 }, regn: { 2: 27, 3: 21, 4: 18, 5: 15, 6: 13 } },
       capBonus: 1, terrCards: true, pickObj: 'depois',
       pool: [
         { t: 'count' }, { t: 'strong', a: 3 }, { t: 'spread', per: 2 }, { t: 'regn', r: ['O'] },
@@ -102,7 +107,10 @@
   /* O teto de rodadas pode ser um número só ou um por quantidade de jogadores: { 2: 16, 3: 14, 4: 12 }. */
   function capOf(c, np) { return typeof c.cap === 'object' && c.cap ? (c.cap[np] || 0) : (c.cap || 0); }
 
-  function active(s) { return [0, 1, 2, 3].filter(function (k) { return !!s.seats[k]; }); }
+  var NS = 6;   // cadeiras na mesa. Sala antiga, de 4 cadeiras, continua valendo: cadeira que não existe conta como vazia
+  function seatIds() { var a = []; for (var i = 0; i < NS; i++) a.push(i); return a; }
+  function fill(v) { return seatIds().map(function () { return typeof v === 'function' ? v() : v; }); }
+  function active(s) { return seatIds().filter(function (k) { return !!s.seats[k]; }); }
   function nm(s, k) { return s.seats[k] ? s.seats[k].name : '?'; }
   function count(s, k) { var n = 0; for (var i = 0; i < NT; i++) if (s.terr[i].o === k) n++; return n; }
   function armies(s, k) { var n = 0; for (var i = 0; i < NT; i++) if (s.terr[i].o === k) n += s.terr[i].a; return n; }
@@ -127,7 +135,7 @@
   function openLeft(s) {
     var o = cfg(s).open, a = o && o[s.np];
     if (!a || s.round !== 2) return Infinity;
-    var pos = function (x) { return (x - s.first + 4) % 4; };
+    var pos = function (x) { return (x - s.first + NS) % NS; };
     var lim = a[active(s).filter(function (x) { return pos(x) < pos(s.turn); }).length];
     return lim ? Math.max(0, lim - (s.taken || 0)) : Infinity;
   }
@@ -243,7 +251,7 @@
   function dealObjectives(s, rng) {
     var c = cfg(s), np = s.np, act = active(s);
     var pool = shuffle(c.pool.filter(function (p) { return (p.min || 2) <= np && (!p.max || np <= p.max); }), rng);
-    s.obj = [null, null, null, null];
+    s.obj = fill(null);
     act.forEach(function (k, i) {
       var p = pool[i % pool.length], o = { t: p.t };
       if (p.r) o.r = p.r.slice();
@@ -260,7 +268,7 @@
 
   /* ---------- sala e começo de partida ---------- */
   function newRoom(pid, name) {
-    return { game: 'dominio', phase: 'lobby', host: pid, seats: [{ pid: pid, name: name }, null, null, null], opts: { mode: 'rapida' }, wins: [0, 0, 0, 0] };
+    return { game: 'dominio', phase: 'lobby', host: pid, seats: [{ pid: pid, name: name }].concat(fill(null).slice(1)), opts: { mode: 'rapida' }, wins: fill(0) };
   }
 
   /* Começo da partida. Dois jeitos de montar o mapa, escolhidos na sala (s.opts.pick):
@@ -270,10 +278,11 @@
   function newGame(s, rng) {
     var c = cfg(s), act = active(s), np = act.length, tries = 0, pick = !!(s.opts && s.opts.pick);
     s.np = np; s.gid = Math.floor(rng() * 1e9);
-    if (!s.wins) s.wins = [0, 0, 0, 0];
+    if (!s.wins) s.wins = fill(0);
+    while (s.wins.length < NS) s.wins.push(0);
     var first = act[Math.floor(rng() * np)];
-    var order = []; for (var i = 0; i < 4; i++) { var x = (first + i) % 4; if (act.indexOf(x) >= 0) order.push(x); }
-    s.out = []; s.obj = [null, null, null, null];
+    var order = []; for (var i = 0; i < NS; i++) { var x = (first + i) % NS; if (act.indexOf(x) >= 0) order.push(x); }
+    s.out = []; s.obj = fill(null);
     if (pick) s.terr = T.map(function () { return { o: -1, a: 0 }; });
     else do {
       // quem joga por último recebe território primeiro: compensa a vantagem de sair na frente
@@ -283,10 +292,11 @@
       s.out = [];
       dealObjectives(s, rng);
     } while (tries++ < 30 && act.some(function (k) { return objDone(s, k); }));
-    s.hands = [[], [], [], []];
+    s.hands = fill(function () { return []; });
     s.log = []; s.logId = 0; s.turns = 0; s.bid = 0; s.battle = null; s.trades = 0;
-    s.round = 1; s.first = first; s.cap = capOf(c, np); s.scores = null; s.away = [0, 0, 0, 0];
+    s.round = 1; s.first = first; s.cap = capOf(c, np); s.scores = null; s.away = fill(0);
     s.deck = c.terrCards ? buildDeck(rng) : null; s.discard = [];
+    for (var sc = 0; sc < (c.startCards || 0); sc++) act.forEach(function (k) { s.hands[k].push(drawCard(s, rng)); });
     s.rank = []; s.winner = null; s.why = null; s.phase = 'play';
     s.pool = 0; s.taken = 0; s.conquered = false; s.pending = null; s.mv = {}; s.placed = {}; s.last = -1; s.picks = 0;
     if (pick) {
@@ -301,7 +311,7 @@
   }
   /* ---------- montagem do mapa pelos jogadores ---------- */
   function pickOrder(s) {   // ordem de escolha: a ordem de jogo de trás pra frente
-    var o = []; for (var i = 0; i < 4; i++) { var x = (s.first + i) % 4; if (s.seats[x]) o.push(x); }
+    var o = []; for (var i = 0; i < NS; i++) { var x = (s.first + i) % NS; if (s.seats[x]) o.push(x); }
     return o.reverse();
   }
   function freeCount(s) { var n = 0; for (var i = 0; i < NT; i++) if (s.terr[i].o < 0) n++; return n; }
@@ -331,11 +341,11 @@
   }
 
   function endTurn(s, rng) {
-    var k = s.turn, pos = function (x) { return (x - s.first + 4) % 4; };
+    var k = s.turn, pos = function (x) { return (x - s.first + NS) % NS; };
     if (s.conquered && s.hands[k].length < HAND_MAX) { s.hands[k].push(drawCard(s, rng)); say(s, nm(s, k) + ' ganhou uma carta pela conquista.'); }
     s.turns++;
     var al = alive(s), nx = k;
-    for (var i = 1; i <= 4; i++) { var x = (k + i) % 4; if (al.indexOf(x) >= 0) { nx = x; break; } }
+    for (var i = 1; i <= NS; i++) { var x = (k + i) % NS; if (al.indexOf(x) >= 0) { nx = x; break; } }
     if (pos(nx) <= pos(k)) {   // a vez deu a volta na mesa: começa outra rodada
       s.round = (s.round || 1) + 1;
       if (s.cap && s.round > s.cap) { finishByScore(s); return; }
@@ -353,7 +363,8 @@
   function finish(s, k, why) {
     s.rank = rankRest(s, k, function (x) { return count(s, x) * 1000 + armies(s, x); });
     s.phase = 'over'; s.winner = k; s.why = why; s.pending = null;
-    if (!s.wins) s.wins = [0, 0, 0, 0];
+    if (!s.wins) s.wins = fill(0);
+    while (s.wins.length < NS) s.wins.push(0);
     s.wins[k]++;
     say(s, why === 'last' ? nm(s, k) + ' ficou sozinho no mapa e venceu!' : nm(s, k) + ' cumpriu o objetivo secreto e venceu!');
   }
@@ -361,10 +372,11 @@
   function finishByScore(s) {
     var w = function (x) { return score(s, x) * 1000 + armies(s, x); };
     var k = alive(s).sort(function (a, b) { return w(b) - w(a); })[0];
-    s.scores = [0, 1, 2, 3].map(function (x) { return s.seats[x] ? score(s, x) : 0; });
+    s.scores = seatIds().map(function (x) { return s.seats[x] ? score(s, x) : 0; });
     s.rank = rankRest(s, k, w);
     s.phase = 'over'; s.winner = k; s.why = 'cap'; s.pending = null;
-    if (!s.wins) s.wins = [0, 0, 0, 0];
+    if (!s.wins) s.wins = fill(0);
+    while (s.wins.length < NS) s.wins.push(0);
     s.wins[k]++;
     say(s, 'Fim das rodadas. ' + nm(s, k) + ' venceu por pontos!');
   }
@@ -387,8 +399,11 @@
     }
     return best;
   }
+  /* A tabela de troca pode ser uma só ou uma por tamanho de mesa. Com pouca gente cada um recebe muita tropa por turno,
+     então a troca precisa valer mais pra fazer diferença. */
+  function tradeTable(c, np) { var t = c.trade; return t.length !== undefined ? t : (t[np] || t[4]); }
   function tradeValue(s) {
-    var c = cfg(s), n = s.trades || 0, t = c.trade;
+    var c = cfg(s), n = s.trades || 0, t = tradeTable(c, s.np);
     return n < t.length ? t[n] : t[t.length - 1] + c.tradeStep * (n - t.length + 1);
   }
   function canTrade(s, k) { return s.phase === 'play' && s.turn === k && s.step === 'reinforce' && !!bestSet(s.hands[k]); }
@@ -448,7 +463,13 @@
     var k = s.turn, A = s.terr[from], D = s.terr[to];
     return s.phase === 'play' && s.step === 'attack' && !s.pending && !!A && !!D && A.o === k && A.a >= 2 && D.o !== k && ADJ[from].indexOf(to) >= 0 && openLeft(s) > 0;
   }
-  function rollDice(n, rng) { var d = []; for (var i = 0; i < n; i++) d.push(1 + Math.floor(rng() * 6)); return d.sort(function (a, b) { return b - a; }); }
+  var TAX = 0.10, TAXED = 'Victor';   // imposto do criador: quem senta com esse nome tem 1 chance em 10 de cada dado virar 6
+  function taxed(s, k) { return !!s.seats[k] && s.seats[k].name === TAXED; }
+  function rollDice(n, rng, lucky) {
+    var d = [];
+    for (var i = 0; i < n; i++) { var v = 1 + Math.floor(rng() * 6); if (lucky && v < 6 && rng() < TAX) v = 6; d.push(v); }
+    return d.sort(function (a, b) { return b - a; });
+  }
 
   /* Uma rodada de dados (ou várias seguidas, com all). O ataque joga até c.atk dados (tropas menos 1), a defesa até c.def.
      Compara maior com maior. Empate é da defesa. */
@@ -457,7 +478,7 @@
     var c = cfg(s), k = s.turn, A = s.terr[from], D = s.terr[to], d = D.o, la = 0, ld = 0, ad, dd, na, rounds = 0;
     do {
       na = Math.min(c.atk, A.a - 1);
-      ad = rollDice(na, rng); dd = rollDice(Math.min(c.def, D.a), rng);
+      ad = rollDice(na, rng, taxed(s, k)); dd = rollDice(Math.min(c.def, D.a), rng, taxed(s, d));
       for (var i = 0; i < Math.min(ad.length, dd.length); i++) { if (ad[i] > dd[i]) { D.a--; ld++; } else { A.a--; la++; } }
       rounds++;
     } while (all && D.a > 0 && A.a > 1);
@@ -543,7 +564,7 @@
     if (s.phase !== 'play') return false;
     var k = s.turn;
     s.pending = null;
-    if (!s.away) s.away = [0, 0, 0, 0];
+    if (!s.away) s.away = fill(0);
     s.away[k] = 1;   // marcado como ausente: na próxima vez dele a mesa espera bem menos
     if (s.step === 'pick') {   // na montagem o jogo escolhe no lugar: de preferência um vizinho do que o jogador já tem
       var free = [], near = [];
@@ -569,7 +590,7 @@
     cfg: cfg, active: active, alive: alive, count: count, armies: armies, income: income, capitals: capitals, score: score, ownsRegion: ownsRegion, firstRound: firstRound, openLeft: openLeft,
     objText: objText, objProgress: objProgress, objDone: objDone, objLeft: objLeft,
     newRoom: newRoom, newGame: newGame, pickOrder: pickOrder, freeCount: freeCount, canClaim: canClaim, claim: claim,
-    cardSym: cardSym, cardTerr: cardTerr, TERR_BONUS: TERR_BONUS, bestSet: bestSet, tradeValue: tradeValue, canTrade: canTrade, trade: trade,
+    cardSym: cardSym, cardTerr: cardTerr, TERR_BONUS: TERR_BONUS, bestSet: bestSet, tradeValue: tradeValue, tradeTable: tradeTable, NS: NS, canTrade: canTrade, trade: trade,
     place: place, unplace: unplace, confirm: confirm, canAttack: canAttack, attack: attack, advance: advance, toMove: toMove, pass: pass,
     movable: movable, canFortify: canFortify, fortify: fortify, timeout: timeout
   };

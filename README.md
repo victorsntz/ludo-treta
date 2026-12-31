@@ -26,7 +26,7 @@ Para testar sem internet, abra `index.html?local=1`. A sala fica guardada no pr�
 
 ## Domínio Treta
 
-Na pasta `dominio/` mora um segundo jogo: conquista de território pra até 4 pessoas, feito pra jogar no computador. Tropas, batalha no dado, cartas que viram tropas e um objetivo secreto pra cada um.
+Na pasta `dominio/` mora um segundo jogo: conquista de território pra 2 a 6 pessoas, feito pra jogar no computador. No modo Rápido, teto de rodadas, limites da largada, metas das cartas e valor da troca mudam com o tamanho da mesa. Tropas, batalha no dado, cartas que viram tropas e um objetivo secreto pra cada um.
 
 O tabuleiro é o mapa-múndi real: 46 territórios feitos de países de verdade, em 6 continentes, com uma capital por continente. A divisão em territórios, as cartas e os objetivos são próprios do jogo.
 
