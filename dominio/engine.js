@@ -69,8 +69,8 @@
       goal: { count: { 2: 30, 3: 22, 4: 18, 5: 15, 6: 13 }, strong: { 2: 15, 3: 11, 4: 9, 5: 8, 6: 7 }, spread: { 2: 22, 3: 17, 4: 14, 5: 12, 6: 10 }, regn: { 2: 24, 3: 18, 4: 15, 5: 13, 6: 12 } },
       capBonus: 1, terrCards: true, pickObj: 'depois',
       winFrom: 4,   // ninguém vence por objetivo antes desta rodada
-      // rodada 2: quem joga antes conquista menos (primeiro, segundo, terceiro...; quem não está na lista não tem teto)
-      open: { 2: [3], 3: [3, 5], 4: [2, 3, 4], 5: [1, 2, 3, 4], 6: [1, 2, 1, 3, 4] },
+      // sem "open": o dono do jogo quis ataque livre desde a rodada 2. Em simulação o teto de conquistas da largada tirava de 3 a 8 pontos
+      // de vantagem de quem joga primeiro; em troca, a vez de começar agora roda a cada revanche (ver newGame)
       // metas das mesas de 5 e 6 afinadas em simulação: a carta da Ásia e a de presença nos 6 continentes ficam de fora, porque com
       // tão pouco território por pessoa quase ninguém cumpria
       pool: [
@@ -282,10 +282,14 @@
      Nos dois, quem joga por último sai na frente na montagem (recebe ou escolhe primeiro): compensa atacar depois. */
   function newGame(s, rng) {
     var c = cfg(s), act = active(s), np = act.length, tries = 0, pick = !!(s.opts && s.opts.pick);
+    var again = typeof s.first === 'number' && s.gid !== undefined, last = s.first;   // a sala já teve partida: é revanche
     s.np = np; s.gid = Math.floor(rng() * 1e9);
     if (!s.wins) s.wins = fill(0);
     while (s.wins.length < NS) s.wins.push(0);
+    // Na primeira partida da sala quem começa é sorteado. Na revanche a vez de começar passa pro próximo da mesa,
+    // pra vantagem de atacar primeiro passar por todo mundo.
     var first = act[Math.floor(rng() * np)];
+    if (again) for (var f = 1; f <= NS; f++) { var y = (last + f) % NS; if (act.indexOf(y) >= 0) { first = y; break; } }
     var order = []; for (var i = 0; i < NS; i++) { var x = (first + i) % NS; if (act.indexOf(x) >= 0) order.push(x); }
     s.out = []; s.obj = fill(null);
     if (pick) s.terr = T.map(function () { return { o: -1, a: 0 }; });

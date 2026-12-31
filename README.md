@@ -30,7 +30,7 @@ Na pasta `dominio/` mora um segundo jogo: conquista de território pra 2 a 6 pes
 
 O tabuleiro é o mapa-múndi real: 46 territórios feitos de países de verdade, em 6 continentes, com uma capital por continente. A divisão em territórios, as cartas e os objetivos são próprios do jogo.
 
-- `dominio/engine.js` tem as regras e os dois tipos de partida. A Clássica não tem teto. A Rápida tem teto de rodadas (11, 14 ou 20, conforme a mesa) e vence por pontos se ninguém cumprir o objetivo; ninguém vence antes da rodada 4; na rodada 2 quem joga antes conquista menos; e o baralho de objetivos é próprio, com a carta de derrubar no lugar da de eliminar. Esses números saíram de simulação com robôs: o roteiro e os resultados não ficam no repositório.
+- `dominio/engine.js` tem as regras e os dois tipos de partida. A Clássica não tem teto. A Rápida tem teto de rodadas (11, 14 ou 20, conforme a mesa) e vence por pontos se ninguém cumprir o objetivo; ninguém vence antes da rodada 4; o baralho de objetivos é próprio, com a carta de derrubar no lugar da de eliminar. Esses números saíram de simulação com robôs: o roteiro e os resultados não ficam no repositório.
 - O mapa pode começar de dois jeitos, à escolha do anfitrião: os jogadores escolhem um território livre por vez até fechar (o objetivo secreto só sai depois), ou o jogo sorteia.
 - `dominio/world.js` é o mapa, gerado. Não edite na mão.
 - `dominio/tools/build-world.js` gera o mapa a partir do Natural Earth 1:110m (domínio público): agrupa os países em territórios, parte os países gigantes por meridiano, projeta, suaviza o contorno e descobre quem faz fronteira com quem. Para rodar: `npm install world-atlas topojson-client` e `node build-world.js ../world.js`.

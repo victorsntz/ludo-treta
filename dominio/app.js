@@ -1296,7 +1296,8 @@
 
       (Object.keys(E.MODES).some(function (m) { return E.MODES[m].capBonus > 0; }) ? '<p><b>Capitais.</b> Cada continente tem uma capital, marcada com estrela no mapa: ' + E.T.filter(function (t) { return t.cap; }).map(function (t) { return t.cap + ' (' + t.n + ')'; }).join(', ') + '. Quem controla o território da capital ganha 1 tropa a mais por turno.</p>' : '') +
       '<p><b>Começo.</b> O anfitrião escolhe como o mapa é montado. <b>A gente escolhe:</b> o mapa começa vazio e cada um pega um território livre por vez, até fechar. Quem vai jogar por último escolhe primeiro, e o objetivo secreto só sai com o mapa fechado. <b>Sorteio:</b> o jogo divide os territórios e o objetivo sai na hora.</p>' +
-      '<p><b>Primeira rodada.</b> Todo mundo só reforça. Ninguém ataca ainda.</p>' +
+      '<p><b>Primeira rodada.</b> Todo mundo só reforça. Ninguém ataca ainda. Da rodada 2 em diante, cada um ataca quantas vezes quiser na sua vez.</p>' +
+      '<p><b>Quem começa.</b> Na primeira partida da sala é sorteio. Na revanche, a vez de começar passa pro próximo da mesa.</p>' +
       '<p><b>Tipo de partida.</b> ' + Object.keys(E.MODES).map(function (m) { return '<b>' + E.MODES[m].n + ':</b> ' + E.MODES[m].hint; }).join(' ') + '</p>' + fastRules() + '</div>' +
       '<span class="label">Os continentes e o bônus</span><div class="clist">';
     Object.keys(E.REGIONS).forEach(function (r) { var R = E.REGIONS[r]; h += '<div><span class="dot sm" style="background:' + R.color + '"></span><span><b>' + R.n + '.</b> +' + R.bonus + ' tropas por turno pra quem dominar inteiro.</span></div>'; });
