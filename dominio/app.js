@@ -97,7 +97,7 @@
     else if (me >= 0 && N.hands[me].length > P.hands[me].length) q('card');
     if ((N.out || []).length > (P.out || []).length) q('out');
     if (N.phase === 'over' && P.phase !== 'over') q('win');
-    else if (mineNow && P.turn !== me) { q('turn'); try { if (!muted && navigator.vibrate) navigator.vibrate([90, 70, 90, 70, 160]); } catch (e) {} }
+    else if (mineNow && (P.turn !== me || (P.step === 'pick' && N.step !== 'pick'))) { q('turn'); try { if (!muted && navigator.vibrate) navigator.vibrate([90, 70, 90, 70, 160]); } catch (e) {} }
   }
 
   /* ---------- rede ---------- */
@@ -197,6 +197,7 @@
     ui.lastChange = Date.now();
     try { soundDiff(ui.prev, S); eventDiff(ui.prev, S); logDiff(ui.prev, S); } catch (e) {}
     setTimeout(restartTimer, 0);
+    if (S && ui.prev && S.turn !== ui.prev.turn && S.turn === mySeat()) ui.mineAt = Date.now();   // a vez acabou de chegar: ver terrTap
     ui.prev = S ? JSON.parse(JSON.stringify(S)) : null;
     fixSelection();
     if (S && S.phase !== 'over') ui.overSeen = false;
@@ -209,7 +210,7 @@
     try {
       var row = await Net.load(CODE, V, FXV);
       offline = false;
-      if (row && row.version > V) { S = row.state; V = row.version; onChange(); }
+      if (row && row.version > V) { S = fromWire(row.state); V = row.version; onChange(); }
       if (row && (row.fxv || 0) > FXV) {
         var seen = FXV, mine = mySeat();
         FXV = row.fxv || 0;
@@ -221,6 +222,11 @@
       }
     } finally { polling = false; }
   }
+
+  /* Gravada na sala, a montagem do mapa vai como fase 'pick'. Aba que ficou aberta com o código de antes da montagem só mexe em partida na fase 'play':
+     assim ela fica parada (o jogo escolhe por ela) em vez de passar a vez do jeito antigo e acabar com a partida. Aqui dentro continua fase 'play', passo 'pick'. */
+  function toWire(s) { if (s.phase !== 'play' || s.step !== 'pick') return s; var w = Object.assign({}, s); w.phase = 'pick'; return w; }
+  function fromWire(s) { if (s && s.phase === 'pick') s.phase = 'play'; return s; }
 
   /* Aplica uma mudança no estado e grava. Toques seguidos entram em fila, nenhum se perde.
      Se alguém gravou antes, recarrega (e tenta de novo, se pedido). */
@@ -239,7 +245,7 @@
         var s = JSON.parse(JSON.stringify(S));
         if (mut(s) === false) return false;
         var base = V;
-        if (await Net.save(CODE, s, base)) { offline = false; S = s; V = base + 1; ok = true; break; }
+        if (await Net.save(CODE, toWire(s), base)) { offline = false; S = s; V = base + 1; ok = true; break; }
         polling = false; await pull();
       }
     } catch (e) { netErr(); }
@@ -524,8 +530,9 @@
     }
     var no = (N.out || []).length, po = (P.out || []).length;
     if (no > po) { var o = N.out[no - 1]; if (o.k === me) banner('VOCÊ CAIU'); else toast(N.seats[o.k].name + ' foi varrido do mapa.'); }
-    if (N.phase === 'play' && N.turn === me && P.turn !== me && !picking(N)) setTimeout(function () { banner('SUA VEZ'); }, 300);
+    if (N.phase === 'play' && N.turn === me && (P.turn !== me || picking(P)) && !picking(N)) setTimeout(function () { banner('SUA VEZ'); }, 300);
     if (picking(P) && N.phase === 'play' && !picking(N)) toast('Mapa fechado! Agora cada um vê o seu objetivo.');
+    else if (picking(N) && N.turn === me && P.turn !== me) toast('Sua vez de escolher um território.');   // na montagem a faixa grande cansaria: são muitas vezes seguidas
     if (me >= 0 && N.phase === 'play' && N.obj && P.obj && N.obj[me] && P.obj[me]) {   // avisos que só o dono do objetivo vê
       if (N.obj[me].t === 'kill' && P.obj[me].t === 'kill' && N.obj[me].k !== P.obj[me].k && N.seats[N.obj[me].k]) toast('Seu alvo mudou. Agora é ' + N.seats[N.obj[me].k].name + '.');
       else if (winLocked(N, me) && !winLocked(P, me)) toast('Objetivo cumprido! A vitória só vale a partir da rodada ' + winFrom(N) + '. Segure até lá.');
@@ -546,7 +553,7 @@
     var left = Math.ceil((TURN_MS - el) / 1000), tm = $('timer');
     if (tm) { tm.dataset.left = left <= 20 && left >= 0 ? left + ' s' : ''; tm.classList.toggle('hurry', left <= 20); }
     if (S.turn === me) {
-      if (S.away && S.away[me] && !document.hidden && !ui.backAt) {   // eu estava marcado como ausente e voltei: aviso a mesa e ganho o tempo cheio
+      if (S.away && S.away[me] && !document.hidden && !ui.backAt && Date.now() - (ui.seenAt || 0) < 15000) {   // eu estava marcado como ausente e voltei: aviso a mesa e ganho o tempo cheio
         ui.backAt = Date.now(); setTimeout(function () { ui.backAt = 0; }, 5000);
         commit(function (s) { if (s.phase !== 'play' || s.turn !== me || !s.away || !s.away[me]) return false; s.away[me] = 0; });
         return;
@@ -736,7 +743,7 @@
     h += '<g id="spokes"></g><line id="arrowbg" class="arrow bg" visibility="hidden"/><line id="arrow" class="arrow" marker-end="url(#ah)" visibility="hidden"/>';
     var NP = layoutNames();
     GEO.forEach(function (g, n) {   // nome do território escrito no mapa
-      h += '<text class="tn' + (NP[n].far ? ' far' : '') + '" x="' + NP[n].x.toFixed(1) + '" y="' + NP[n].y.toFixed(1) + '">' + E.T[n].s + '</text>';
+      h += '<text class="tn' + (NP[n].far ? ' far' : '') + '" data-t="' + n + '" x="' + NP[n].x.toFixed(1) + '" y="' + NP[n].y.toFixed(1) + '">' + E.T[n].s + '</text>';
       if (E.T[n].cap) h += '<text class="tn city far" x="' + (g.x + 19) + '" y="' + (g.y - 9).toFixed(1) + '">' + E.T[n].cap + '</text>';
     });
     GEO.forEach(function (g, n) {   // ficha com o número de tropas, numa camada por cima
@@ -812,7 +819,7 @@
     var me = mySeat(), n = E.active(S).length, hostSeat = S.seats.find(function (x) { return x && x.pid === S.host; });
     var mode = E.MODES[S.opts && S.opts.mode] ? S.opts.mode : 'rapida', M = E.MODES[mode], pick = !!(S.opts && S.opts.pick);
     var wa = 'https://wa.me/?text=' + encodeURIComponent('Bora jogar Domínio Treta? Abre no computador e entra na minha sala: ' + shareLink());
-    var h = '<section class="stack home"><div class="card stack"><span class="label">Sala</span><div class="code">' + esc(CODE) + '</div>' +
+    var h = '<section class="stack home lobby"><div class="card stack"><span class="label">Sala</span><div class="code">' + esc(CODE) + '</div>' +
       '<p class="hint">Mande o link pra galera. Quem abrir já cai nesta sala.</p>' +
       '<div class="row"><button class="btn pri grow" data-act="copy">Copiar link</button><a class="btn grow" target="_blank" rel="noopener" href="' + esc(wa) + '">WhatsApp</a></div></div>' +
       '<div class="card stack"><span class="label">Jogadores ' + n + '/4</span><div class="seats">';
@@ -869,8 +876,8 @@
     E.active(S).forEach(function (k) {
       var n = E.count(S, k), pk = picking(S), dead = n === 0 && !pk;
       h += '<div data-k="' + k + '" class="pl' + (S.turn === k && S.phase === 'play' ? ' on' : '') + (dead ? ' dead' : '') + (S.seats[k].pid === ME ? ' me' : '') + '"><span class="dot" style="background:' + COLORS[k] + '"></span><div class="who"><div><b>' +
-        esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">você</span>' : '') + '</div><i title="territórios · tropas · cartas · reforço na próxima vez · pontos (valem se as rodadas acabarem)">' + (inVoice(k) ? '🎙️ ' : '') +
-        (dead ? '💀 fora' : pk ? (S.away && S.away[k] ? '💤 ' : '') + '🚩' + n + ' escolhidos' : (S.away && S.away[k] ? '💤 ' : '') + '🚩' + n + ' 👥' + E.armies(S, k) + ' 🃏' + S.hands[k].length + ' <u>+' + E.income(S, k) + '</u>' + (S.cap ? ' ⭐' + E.score(S, k) : '')) + '</i></div></div>';
+        esc(seatName(k)) + '</b>' + (S.seats[k].pid === ME ? '<span class="eu">você</span>' : '') + '</div><i title="' + (pk ? 'territórios já escolhidos' : 'territórios · tropas · cartas · reforço na próxima vez · pontos (valem se as rodadas acabarem)') + '">' + (inVoice(k) ? '🎙️ ' : '') +
+        (dead ? '💀 fora' : pk ? (S.away && S.away[k] ? '💤 ' : '') + '🚩' + n + (n === 1 ? ' escolhido' : ' escolhidos') : (S.away && S.away[k] ? '💤 ' : '') + '🚩' + n + ' 👥' + E.armies(S, k) + ' 🃏' + S.hands[k].length + ' <u>+' + E.income(S, k) + '</u>' + (S.cap ? ' ⭐' + E.score(S, k) : '')) + '</i></div></div>';
     });
     $('players').innerHTML = h;
   }
@@ -1129,6 +1136,7 @@
     ui.info = null;
     if (S.step === 'pick') {
       if (x.o >= 0) { toast(x.o === me ? 'Esse já é seu. Escolha um livre.' : 'Esse já tem dono. Escolha um livre.'); return showInfo(i); }
+      if (Date.now() - (ui.mineAt || 0) < 500) return showInfo(i);   // a vez acabou de chegar: esse clique ainda era de consulta
       if (Date.now() - (ui.pickAt || 0) < 500) return;   // dois cliques seguidos não viram duas escolhas
       ui.pickAt = Date.now();
       return act(function (s) { return E.claim(s, i, Math.random); });
@@ -1289,7 +1297,8 @@
   }
 
   function openSheet(kind, html) {
-    ui.sheet = kind; $('sheetBox').innerHTML = html; $('sheet').hidden = false;
+    ui.sheet = kind; ui.sheetAt = Date.now(); $('sheetBox').innerHTML = html; $('sheet').hidden = false;
+    hover(null);   // a dica do mouse não fica por cima da folha
     var f = $('sheetBox').querySelector(kind === 'chat' ? '#chatIn' : '.btn.pri:not([disabled]),[data-act=close]');
     if (f) { try { f.focus({ preventScroll: true }); } catch (e) {} }
   }
@@ -1308,7 +1317,7 @@
     if (ui.dragged) { ui.dragged = false; return; }   // soltou depois de arrastar o mapa: não é clique
     var tg = e.target.closest && e.target.closest('svg [data-t]');
     if (tg && S && S.phase === 'play' && ui.view === 'game') return terrTap(+tg.dataset.t);
-    if (e.target.id === 'sheet') { if (ui.sheet !== 'over') closeSheet(); return; }
+    if (e.target.id === 'sheet') { if (ui.sheet !== 'over' && Date.now() - (ui.sheetAt || 0) > 600) closeSheet(); return; }   // a folha que acabou de abrir não fecha com o segundo clique de um clique duplo
     var b = e.target.closest && e.target.closest('[data-act]'); if (!b) return;
     var a = b.dataset.act;
     if ((a === 'tomove' || a === 'pass' || a === 'adv') && Date.now() - (ui.guardAt || 0) < 700) return;   // clique em sequência não atravessa pra outro botão
@@ -1388,6 +1397,7 @@
     else if (e.target.id === 'nameIn') { var b = view.querySelector('[data-act="create"],[data-act="join"]'); if (b) b.click(); }
   });
   document.addEventListener('pointerdown', audio, { passive: true }); // o navegador só libera som depois de um clique
+  ['pointerdown', 'pointermove', 'keydown'].forEach(function (ev) { document.addEventListener(ev, function () { ui.seenAt = Date.now(); }, { passive: true }); });   // tem gente nesta aba: ver timerTick
   document.addEventListener('wheel', function (e) {
     if (!e.target.closest || !e.target.closest('#board')) return;
     e.preventDefault();
@@ -1395,7 +1405,7 @@
   }, { passive: false });
   document.addEventListener('pointerdown', function (e) {
     var svg = e.target.closest && e.target.closest('#board');
-    if (svg && cam.k > 1.01 && e.button === 0) drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false };
+    if (svg && e.button === 0) drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false };
   });
   document.addEventListener('pointermove', function (e) {
     if (!drag) return;

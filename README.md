@@ -36,3 +36,4 @@ O tabuleiro é o mapa-múndi real: 46 territórios feitos de países de verdade,
 - `dominio/tools/build-world.js` gera o mapa a partir do Natural Earth 1:110m (domínio público): agrupa os países em territórios, parte os países gigantes por meridiano, projeta, suaviza o contorno e descobre quem faz fronteira com quem. Para rodar: `npm install world-atlas topojson-client` e `node build-world.js ../world.js`.
 - `dominio/app.js` desenha o mapa e cuida da sala. A parte de sala, som, reações, chat e voz é a mesma do Ludo.
 - Usa as mesmas tabelas do Supabase. Cada sala guarda de qual jogo ela é.
+- Ao publicar mudança em `dominio/engine.js` ou `dominio/app.js`, aumente o número em `?v=` nas tags de script do `dominio/index.html`. Sem isso o navegador de alguém pode juntar arquivo novo com arquivo antigo.
