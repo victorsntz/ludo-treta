@@ -193,7 +193,7 @@
   }
 
   var toastT;
-  function toast(t) { var el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, 2600); }
+  function toast(t) { var el = $('toast'); el.textContent = t; el.classList.add('show'); ui.toastAt = Date.now(); clearTimeout(toastT); toastT = setTimeout(function () { el.classList.remove('show'); }, 2600); }
   function netErr() { offline = true; toast('Sem conexão. Tentando de novo.'); }
 
   function onChange() {
@@ -213,7 +213,7 @@
     try {
       var row = await Net.load(CODE, V, FXV);
       offline = false;
-      if (row && row.version > V) { S = fromWire(row.state); V = row.version; onChange(); }
+      if (row && row.version > V && !opt) { S = fromWire(row.state); V = row.version; onChange(); }   // com jogada minha no ar, o estado espera: se ela não valer, commitNow desfaz e busca de novo
       if (row && (row.fxv || 0) > FXV) {
         var seen = FXV, mine = mySeat();
         FXV = row.fxv || 0;
@@ -233,13 +233,27 @@
 
   /* Aplica uma mudança no estado e grava. Toques seguidos entram em fila, nenhum se perde.
      Se alguém gravou antes, recarrega (e tenta de novo, se pedido). */
-  var chain = Promise.resolve();
-  function commit(mut, tries) {
-    var p = chain.then(function () { return commitNow(mut, tries); });
+  var chain = Promise.resolve(), opt = null, optN = 0;   // opt: a jogada que já está na tela e ainda não voltou da gravação
+  function commit(mut, tries, shown) {
+    var p = chain.then(function () { return commitNow(mut, tries, shown); });
     chain = p.catch(function () {});
     return p;
   }
-  async function commitNow(mut, tries) {
+  /* A jogada mostrada na hora não valeu: volta o estado e tira da tela o que só ela deixou (linhas no registro, quadro da batalha, aviso, fim de partida). */
+  function undoOpt() {
+    var o = opt; opt = null;
+    if (!o || S !== o.s) return;
+    S = o.prev; ui.prev = JSON.parse(JSON.stringify(o.prev));
+    var n = chat.log.length;
+    chat.log = chat.log.filter(function (m) { return m.opt !== o.n; });
+    if (chat.log.length !== n) chatList();
+    var bp = document.querySelector('.battlepop');
+    if (bp && o.s.battle && (!o.prev.battle || o.prev.battle.id !== o.s.battle.id)) bp.remove();
+    if ((ui.toastAt || 0) >= o.at) { clearTimeout(toastT); $('toast').classList.remove('show'); }
+    if (S.phase !== 'over') ui.overSeen = false;   // a tela de fim que abriu não valeu: a de verdade ainda vai abrir
+  }
+  /* shown: roda junto com a jogada aparecendo na tela, pra quem precisa mexer na seleção na mesma hora (e não quando a gravação volta). */
+  async function commitNow(mut, tries, shown) {
     if (!S) return false;
     busy = true;
     var ok = false;
@@ -248,14 +262,17 @@
         var s = JSON.parse(JSON.stringify(S));
         if (mut(s) === false) return false;
         var base = V, prev = S, saved = false;
-        S = s; onChange();   // a jogada aparece na hora. A gravação vai em seguida; se alguém gravou antes, desfaz e mostra o que valeu
-        try { saved = await Net.save(CODE, toWire(s), base); }
-        finally { if (!saved && S === s) { S = prev; ui.prev = JSON.parse(JSON.stringify(prev)); } }
+        opt = { n: ++optN, s: s, prev: prev, at: Date.now() };
+        try {
+          S = s; onChange(); if (shown) shown();   // a jogada aparece na hora. A gravação vai em seguida; se alguém gravou antes, desfaz e mostra o que valeu
+          saved = await Net.save(CODE, toWire(s), base);
+        } finally { if (saved) opt = null; else undoOpt(); }
         if (saved) { offline = false; V = base + 1; ok = true; break; }
         polling = false; await pull();
       }
     } catch (e) { netErr(); }
     finally { busy = false; }
+    if (ok && S && ui.view === 'game') objOnce();   // se esta jogada sorteou os objetivos, o meu aparece agora que ela valeu
     if (!ok && S) { fixSelection(); render(); }
     return ok;
   }
@@ -303,7 +320,7 @@
   function logDiff(P, N) {
     if (!N || !N.log || N.phase === 'lobby') return;
     var had = P && P.log && P.phase !== 'lobby' && P.gid === N.gid ? P.logId : 0, n = Math.min(N.log.length, Math.max(0, N.logId - had));
-    for (var i = n - 1; i >= 0; i--) chat.log.push({ sys: true, t: N.log[i] });
+    for (var i = n - 1; i >= 0; i--) chat.log.push({ sys: true, t: N.log[i], opt: opt && N === opt.s ? opt.n : 0 });   // linha de jogada ainda não gravada: sai se a jogada não valer
     while (chat.log.length > 150) chat.log.shift();
     if (n) chatList();
   }
@@ -832,7 +849,7 @@
       '<div class="row"><button class="btn pri grow" data-act="copy">Copiar link</button><a class="btn grow" target="_blank" rel="noopener" href="' + esc(wa) + '">WhatsApp</a></div></div>' +
       '<div class="card stack"><span class="label">Jogadores ' + n + '/' + SEATS + '</span><div class="seats">';
     for (var k = 0; k < SEATS; k++) { var x = S.seats[k];
-      h += x ? '<div class="seat"><span class="dot" style="background:' + COLORS[k] + '"></span>' + esc(x.name) + (S.wins && S.wins[k] ? ' <span class="wins">🏆 ' + S.wins[k] + '</span>' : '') + '<small>' + (x.pid === ME ? 'você' : '') + (x.pid === S.host ? (x.pid === ME ? ' · ' : '') + 'anfitrião' : '') + '</small></div>'
+      h += x ? '<div class="seat"><span class="dot" style="background:' + COLORS[k] + '"></span><span class="nm">' + esc(x.name) + '</span>' + (S.wins && S.wins[k] ? ' <span class="wins">🏆 ' + S.wins[k] + '</span>' : '') + '<small>' + (x.pid === ME ? 'você' : '') + (x.pid === S.host ? (x.pid === ME ? ' · ' : '') + 'anfitrião' : '') + '</small></div>'
              : '<div class="seat free"><span class="dot" style="background:' + COLORS[k] + ';opacity:.4"></span>vaga livre</div>';
     }
     h += '</div>';
@@ -874,9 +891,15 @@
     var vb = $('btnVoice'); if (vb) { vb.className = 'voice ' + voice.state; vb.textContent = voice.state === 'muted' ? '🔇' : '🎙️'; }
     var hv = ui.hover; ui.hover = undefined; if (hv !== undefined && hv !== null) hover(hv);
     updPlayers(); updMap(); updCtrl(); updHand(); updStatus(); updOver();
-    // objetivo secreto aparece sozinho uma vez, no começo de cada partida
-    if (S.phase === 'play' && mySeat() >= 0 && S.obj && S.obj[mySeat()] && store.get('dom_gid' + SFX) !== String(S.gid)) { store.set('dom_gid' + SFX, String(S.gid)); objSheet(); }
+    objOnce();
     if (picking(S) && mySeat() >= 0 && ui.pickGid !== S.gid) { ui.pickGid = S.gid; banner('MONTE O MAPA'); }
+  }
+
+  /* O objetivo secreto aparece sozinho uma vez, no começo de cada partida. Só com o sorteio já gravado: quem fecha o mapa ou começa a partida
+     sorteia os objetivos na própria tela, e se essa gravação não valer o sorteio que vale é outro. */
+  function objOnce() {
+    var me = mySeat();
+    if (!opt && S.phase === 'play' && me >= 0 && S.obj && S.obj[me] && store.get('dom_gid' + SFX) !== String(S.gid)) { store.set('dom_gid' + SFX, String(S.gid)); objSheet(); }
   }
 
   function updPlayers() {
@@ -909,7 +932,7 @@
       band.style.display = byOwner ? '' : 'none';
       band.style.stroke = E.REGIONS[t.r].color;
       lb.querySelector('.badge').style.fill = free ? '' : COLORS[x.o]; lb.dataset.o = g.dataset.o = x.o;
-      lb.querySelector('.num').textContent = free ? '' : x.a; lb.querySelector('.num').style.fill = free ? '' : onColor(x.o);
+      lb.querySelector('.num').textContent = free ? '' : x.a; lb.querySelector('.num').style.fill = free || byOwner ? '' : onColor(x.o);   // por dono a ficha vira papel: número sempre de tinta
       lb.classList.toggle('free', free); g.classList.toggle('free', free);
       if (mine) {
         if (S.step === 'pick') can = free;
@@ -1130,9 +1153,9 @@
 
   /* ---------- ações ---------- */
   /* Toda jogada passa por aqui: só vale se ainda for a minha vez quando a gravação acontecer. */
-  function act(fn) {
+  function act(fn, shown) {
     var me = mySeat();
-    return commit(function (s) { if (s.phase !== 'play' || s.turn !== me) return false; if (fn(s) === false) return false; if (s.away) s.away[me] = 0; });
+    return commit(function (s) { if (s.phase !== 'play' || s.turn !== me) return false; if (fn(s) === false) return false; if (s.away) s.away[me] = 0; }, 1, shown);
   }
   function showInfo(i) {
     ui.info = i; clearTimeout(ui.infoT);
@@ -1306,7 +1329,7 @@
   }
 
   function openSheet(kind, html) {
-    ui.sheet = kind; ui.sheetAt = Date.now(); $('sheetBox').innerHTML = html; $('sheet').hidden = false;
+    ui.sheet = kind; ui.sheetAt = Date.now(); $('sheetBox').innerHTML = html; $('sheet').hidden = false; $('sheetBox').scrollTop = 0;   // abre sempre do começo, não onde a folha anterior ficou rolada
     hover(null);   // a dica do mouse não fica por cima da folha
     var f = $('sheetBox').querySelector(kind === 'chat' ? '#chatIn' : '.btn.pri:not([disabled]),[data-act=close]');
     if (f) { try { f.focus({ preventScroll: true }); } catch (e) {} }
@@ -1374,15 +1397,14 @@
     else if (a === 'adv' || a === 'adv0') {
       var n = a === 'adv0' ? 0 : Math.max(1, ui.amount), won = S.pending ? S.pending.to : null, src = S.pending ? S.pending.from : null;
       var ready = function (t) { return t !== null && S.terr[t].o === mySeat() && S.terr[t].a >= 2 && E.ADJ[t].some(function (j) { return E.canAttack(S, t, j); }); };
-      act(function (s) { return E.advance(s, n); }).then(function (ok) {   // já deixa marcado de onde seguir atacando: o território novo, ou o de origem
-        if (!ok || !myTurn() || S.step !== 'attack' || S.pending) return;
-        var next = ready(won) ? won : ready(src) ? src : null;
-        if (next !== null) { ui.from = next; ui.to = null; render(); }
+      act(function (s) { return E.advance(s, n); }, function () {   // junto com a jogada, já deixa marcado de onde seguir atacando: o território novo, ou o de origem. Se nenhum dos dois pode atacar, nada fica marcado
+        if (!myTurn() || S.step !== 'attack' || S.pending) return;
+        ui.from = ready(won) ? won : ready(src) ? src : null; ui.to = null; render();
       });
     }
     else if (a === 'fort') {
       var f = ui.from, t = ui.to, m = ui.amount;
-      if (f !== null && t !== null) act(function (s) { return E.fortify(s, f, t, m); }).then(function (ok) { if (ok) { ui.from = null; ui.to = null; render(); } });
+      if (f !== null && t !== null) { ui.from = null; ui.to = null; render(); act(function (s) { return E.fortify(s, f, t, m); }); }   // a marcação sai no clique, não quando a gravação volta: o que o jogador marcar em seguida fica
     }
     else if (a === 'results') { ui.overSeen = false; updOver(); }
     else if (a === 'claimask') {
